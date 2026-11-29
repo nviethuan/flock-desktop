@@ -109,6 +109,7 @@ type TodoScheduleMode = 'none' | 'seconds' | 'hms' | 'at';
 interface Todo {
   id: string;
   title: string;
+  startAt: string | null; // ISO-8601 datetime, normally UTC
   scheduleMode: TodoScheduleMode;
   durationSeconds: number | null;
   dueAt: string | null; // ISO-8601 datetime, normally UTC
@@ -121,6 +122,7 @@ interface Todo {
 The persisted record may contain timestamps and server fields in addition to the fields above. Treat `userId` as server-owned and do not expect it in the API response contract.
 
 - `title`: required after trimming, 1–300 characters.
+- `startAt`: optional/null ISO datetime (for example `2026-12-01T09:00:00.000Z`) for when the todo should start. It may be in the past, now or the future; `null` or an omitted field means “not configured”. The server only stores it and never derives `dueAt` (or anything else) from it. The timing convention for clients: for `seconds`/`hms`, compute `dueAt` as `startAt + durationSeconds` when `startAt` is set, and as `now + durationSeconds` when it is not; `at` mode takes `dueAt` from the chosen time and does not use `startAt` for the deadline. Keep `startAt <= dueAt`: `POST /api/todos` and `PATCH /api/todos/:id` return `400` when the body supplies both values and `startAt` is later than `dueAt`. Only `at` mode can violate this, since duration modes derive `dueAt` from `startAt`. Validate it in the UI too so the user sees the problem before a request is sent.
 - `scheduleMode`: optional on create (defaults to `none`); values are `none`, `seconds`, `hms`, or `at`.
 - `durationSeconds`: optional/null or a positive integer.
 - `dueAt`: optional/null ISO datetime. A supplied date must be in the future.
@@ -129,7 +131,7 @@ The persisted record may contain timestamps and server fields in addition to the
 - `hms`: despite the name, the API does **not** parse an `HH:MM:SS` string. Convert it client-side to a positive integer number of seconds and send that as `durationSeconds`, plus a future ISO `dueAt`. Hours may exceed 24; minutes and seconds must be 00–59 if the UI accepts this format.
 - `at`: send a future `dueAt` and no duration.
 
-For `seconds` and `hms`, compute `dueAt` as the absolute deadline (`now + durationSeconds`) and serialize with `toISOString()`. The server validates the two values; it does not derive `dueAt` from a duration string. Do not send a placeholder timestamp in a real request.
+For `seconds` and `hms`, compute `dueAt` as the absolute deadline — `startAt + durationSeconds` when `startAt` is set, otherwise `now + durationSeconds` — and serialize with `toISOString()`. The result must still be in the future: if `startAt` is in the past and the duration has already elapsed, send a current `startAt`/duration or omit `startAt`, because the server returns `400` for a past `dueAt`. The server validates the two values; it does not derive `dueAt` from a duration string. Do not send a placeholder timestamp in a real request.
 
 ### List
 
@@ -145,6 +147,7 @@ Response:
     {
       "id": "0123456789abcdef01234567",
       "title": "Review release",
+      "startAt": null,
       "scheduleMode": "none",
       "durationSeconds": null,
       "dueAt": null,
@@ -176,6 +179,20 @@ For a timed todo:
 }
 ```
 
+Add `startAt` to record when the todo should begin. For duration modes the deadline is then counted from it, so `dueAt` below is `startAt + 90 minutes`:
+
+```json
+{
+  "title": "Study",
+  "startAt": "2026-12-01T09:00:00.000Z",
+  "scheduleMode": "hms",
+  "durationSeconds": 5400,
+  "dueAt": "2026-12-01T10:30:00.000Z"
+}
+```
+
+Omitting `startAt`, or sending `null`, creates a todo with no configured start time and duration modes count from the moment of the request.
+
 The server derives `userId` from the authenticated user session, or from the Application's explicit `delegateUsn` when Application credentials are used.
 
 ### Update content/schedule
@@ -191,6 +208,8 @@ Content-Type: application/json
 
 Include the relevant `durationSeconds` and `dueAt` fields for timed modes. Do not include `userId`.
 
+`startAt` is the one exception to the full-payload rule: **if the PATCH body omits it, the stored start time is left unchanged**; send `null` to clear it. A client that predates the field (or never edits the start time) therefore cannot wipe a start time configured elsewhere. The other content/schedule fields (`title`, `scheduleMode`, `durationSeconds`, `dueAt`) are still written exactly as sent, so send them in full. Because an omitted `startAt` is not compared with `dueAt`, include `startAt` whenever you change the deadline — otherwise the server cannot reject a stored start time that is later than the new `dueAt`.
+
 ### Complete/reopen
 
 Completion has a separate minimal PATCH shape:
@@ -202,7 +221,7 @@ Content-Type: application/json
 {"isCompleted":true}
 ```
 
-Use `false` to reopen. Do not combine this minimal shape with other update fields unless the server contract is deliberately extended.
+Use `false` to reopen. Do not combine this minimal shape with other update fields unless the server contract is deliberately extended. This minimal shape leaves `startAt` and the rest of the schedule untouched.
 
 ### Delete
 
@@ -220,7 +239,7 @@ The server filters update/delete by both the requested todo ID and the current u
 
 ## 6. Error handling
 
-- `400`: malformed ID/body, invalid schedule values, or a deadline that is not in the future. Show a useful validation message and preserve the user's form values.
+- `400`: malformed ID/body, invalid schedule values, a deadline that is not in the future, or a `startAt` later than `dueAt` when both are supplied. Show a useful validation message and preserve the user's form values.
 - `401`: no session or an invalid/revoked session (when no Application credential is supplied). Clear the session only when it is actually invalid/revoked; network/temporary service failures are not logout.
 - `403`: the Application has no `delegateUsn`, the delegated user is missing/inactive, the caller lacks the relevant `todos:<action>` permission, or an attempt was made to bind another user's delegation without `users:update`/with Application credentials; an Application PATCH/rotate/delete was attempted by a non-owner without `users:update`. Explain which condition applies where possible; do not loop/retry.
 - `404`: todo not found for this user. This also protects against access to another user's todo.

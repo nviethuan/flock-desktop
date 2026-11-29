@@ -342,6 +342,8 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
   const isDigital = clock.displayMode === 'digital';
   const isCountdown = clock.displayMode === 'countdown';
   const isReadout = !isAnalog;
+  // Countdown picks its own family; an empty one still follows the Digital font.
+  const readoutFont = isCountdown ? clock.countdownFont || clock.font : clock.font;
   const countdownRunning = clock.countdownEndsAt > now;
   const countdownLeft = countdownRunning
     ? Math.max(0, Math.ceil((clock.countdownEndsAt - now) / 1000))
@@ -632,8 +634,13 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                           key={font.id}
                           type="button"
                           className="fonts__option"
-                          aria-pressed={clock.font === font.id}
-                          onClick={() => void updateClockSettings(clock.id, { font: font.id })}
+                          aria-pressed={readoutFont === font.id}
+                          onClick={() =>
+                            void updateClockSettings(
+                              clock.id,
+                              isCountdown ? { countdownFont: font.id } : { font: font.id },
+                            )
+                          }
                         >
                           <span className="fonts__sample" style={{ fontFamily: font.stack }}>
                             {isCountdown ? '00:12:34' : '12:34'}
@@ -674,7 +681,7 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                     </div>
                     <p className="settings__hint">
                       {isCountdown
-                        ? 'Countdown uses this clock’s selected font family and size, like Digital. '
+                        ? 'Countdown has its own font family, separate from Digital; size, colour and glow stay shared. '
                         : ''}
                       44 px is the default and 100 px is the maximum. This clock's window hugs its
                       readout at that exact size. Fit to window only kicks in when you drag the
@@ -910,7 +917,7 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                   <p
                     className="settings__preview"
                     style={{
-                      fontFamily: fontStack(clock.font),
+                      fontFamily: fontStack(readoutFont),
                       fontSize: `${Math.round(size * PREVIEW_SCALE)}px`,
                       background: clock.digitalBackdrop ? undefined : 'transparent',
                       ...digitalTextStyle(clock.digitalColor, clock.digitalNeon),

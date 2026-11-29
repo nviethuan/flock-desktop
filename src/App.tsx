@@ -84,6 +84,7 @@ function ClockScreen({ settings, clock }: { settings: Settings; clock: ClockSett
         countdownAnimation={clock.countdownAnimation}
         countdownAnimationLastSeconds={clock.countdownAnimationLastSeconds}
         font={clock.font}
+        countdownFont={clock.countdownFont}
         digitalSize={clock.digitalSize}
         digitalFit={clock.digitalFit}
         digitalColor={clock.digitalColor}

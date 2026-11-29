@@ -168,8 +168,9 @@ npx tauri icon src-tauri/icons/app-icon.png
   "Load custom SVG…" button runs the same picker + sanitizer as the tray entry.
 - **Smooth mode is capped at 30 fps** (still visually smooth, roughly half the idle work of
   60 fps); tick mode aligns to the wall-clock second with `setInterval`.
-- **Digital readout and countdown share the same text renderer** and per-clock font, size,
-  fit, colour, glow and backdrop settings. Digital mode formats wall time from `digitalFormat`;
+- **Digital readout and countdown share the same text renderer** and per-clock size, fit,
+  colour, glow and backdrop settings, while each keeps its own font family (`font` for
+  Digital, `countdownFont` for Countdown; an empty `countdownFont` follows `font`). Digital mode formats wall time from `digitalFormat`;
   countdown mode uses a saved duration, remaining value and absolute expiry timestamp, so it
   continues accurately across app restarts. The Countdown panel picks one of two start modes —
   "Run for a duration" (h/m/s) or "Run until a time" (`datetime-local`) — and only the chosen

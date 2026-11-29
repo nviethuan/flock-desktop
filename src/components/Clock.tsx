@@ -28,6 +28,7 @@ export interface ClockProps {
   countdownAnimation: CountdownAnimation;
   countdownAnimationLastSeconds: number;
   font: string;
+  countdownFont: string;
   digitalSize: number;
   digitalFit: boolean;
   digitalColor: string;
@@ -50,6 +51,7 @@ export default function Clock({
   countdownAnimation,
   countdownAnimationLastSeconds,
   font,
+  countdownFont,
   digitalSize,
   digitalFit,
   digitalColor,
@@ -62,6 +64,8 @@ export default function Clock({
 }: ClockProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const digitalRef = useRef<HTMLSpanElement>(null);
+  // The countdown has its own family; an empty one follows the digital choice.
+  const typeface = displayMode === 'countdown' ? countdownFont || font : font;
 
   useClockLoop({
     mode: displayMode,
@@ -73,7 +77,7 @@ export default function Clock({
     countdownEndsAt,
     countdownAnimation,
     countdownAnimationLastSeconds,
-    digitalFont: font,
+    digitalFont: typeface,
     digitalSize,
     digitalFit,
     hugKey: `${digitalNeon}|${digitalBackdrop}`,
@@ -123,7 +127,7 @@ export default function Clock({
         <span
           className={className}
           ref={digitalRef}
-          style={{ fontFamily: fontStack(font), ...digitalTextStyle(digitalColor, digitalNeon) }}
+          style={{ fontFamily: fontStack(typeface), ...digitalTextStyle(digitalColor, digitalNeon) }}
         />
       </div>
     );

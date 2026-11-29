@@ -135,6 +135,8 @@ pub struct Clock {
     pub digital_format: String,
     /// One of `FONTS`.
     pub font: String,
+    /// One of `FONTS`, used by the countdown readout. Empty follows `font`.
+    pub countdown_font: String,
     /// Digital type size in CSS pixels, `MIN_DIGITAL_SIZE..=MAX_DIGITAL_SIZE`.
     pub digital_size: u16,
     /// Draws the translucent pill behind the digital time.
@@ -178,6 +180,7 @@ impl Default for Clock {
             display_mode: DisplayMode::Analog,
             digital_format: DEFAULT_FORMAT.to_string(),
             font: DEFAULT_FONT.to_string(),
+            countdown_font: String::new(),
             digital_size: DEFAULT_DIGITAL_SIZE,
             digital_backdrop: true,
             digital_neon: false,
@@ -288,6 +291,7 @@ pub struct ClockPatch {
     pub display_mode: Option<DisplayMode>,
     pub digital_format: Option<String>,
     pub font: Option<String>,
+    pub countdown_font: Option<String>,
     pub digital_size: Option<u16>,
     pub digital_backdrop: Option<bool>,
     pub digital_neon: Option<bool>,
@@ -326,6 +330,9 @@ impl ClockPatch {
         }
         if let Some(value) = self.font {
             clock.font = value;
+        }
+        if let Some(value) = self.countdown_font {
+            clock.countdown_font = value;
         }
         if let Some(value) = self.digital_size {
             clock.digital_size = value;
@@ -496,6 +503,11 @@ fn normalize_clock(clock: &mut Clock) {
     }
     if !FONTS.iter().any(|(id, _)| *id == clock.font) {
         clock.font = DEFAULT_FONT.to_string();
+    }
+    // The countdown carries its own family, added after the first stores were written: an
+    // empty or unknown one follows the digital font, so an existing clock keeps its look.
+    if !FONTS.iter().any(|(id, _)| *id == clock.countdown_font) {
+        clock.countdown_font = clock.font.clone();
     }
     clock.digital_size = clock.digital_size.clamp(MIN_DIGITAL_SIZE, MAX_DIGITAL_SIZE);
     clock.countdown_duration_seconds = clock.countdown_duration_seconds.clamp(1, 359_999);

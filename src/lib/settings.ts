@@ -35,6 +35,8 @@ export interface ClockSettings {
   digitalFormat: string;
   /** One of `FONTS` in `lib/fonts.ts`. */
   font: string;
+  /** The countdown readout's own typeface, also from `FONTS`; empty follows `font`. */
+  countdownFont: string;
   /** Digital type size in CSS pixels (10-100); the clock window hugs it. */
   digitalSize: number;
   /** Translucent pill behind the digital time. */
