@@ -649,8 +649,8 @@ pub fn apply_patch(app: &AppHandle, patch: SettingsPatch) -> Settings {
         for window in win::clock_windows(app) {
             let _ = window.set_always_on_top(updated.always_on_top);
         }
-        // The todo widget is a desktop widget too, so the tray switch applies to it.
-        if let Some(window) = app.get_webview_window(crate::todos::TODO_WIDGET) {
+        // Todo widgets are desktop widgets too, so the tray switch applies to them.
+        for window in crate::todos::widget_windows(app) {
             let _ = window.set_always_on_top(updated.always_on_top);
         }
     }
@@ -658,7 +658,7 @@ pub fn apply_patch(app: &AppHandle, patch: SettingsPatch) -> Settings {
         for window in win::clock_windows(app) {
             let _ = window.set_ignore_cursor_events(updated.click_through);
         }
-        if let Some(window) = app.get_webview_window(crate::todos::TODO_WIDGET) {
+        for window in crate::todos::widget_windows(app) {
             let _ = window.set_ignore_cursor_events(updated.click_through);
         }
     }

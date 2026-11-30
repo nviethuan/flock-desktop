@@ -35,6 +35,8 @@ pub fn run() {
             todos::todo_widget_pin,
             todos::todo_widget_unpin,
             todos::todo_widget_style,
+            todos::todo_set_repeat,
+            todos::todo_widget_attention,
             sound::alert_sounds,
             sound::play_alert_sound,
             win::resize_clock_box,
@@ -60,10 +62,14 @@ pub fn run() {
             win::setup(&handle, &loaded)?;
             tray::build(&handle)?;
 
-            // A pinned todo widget is part of the saved desktop layout.
-            if let Err(error) = todos::restore_widget(&handle) {
+            // Every saved todo widget is part of the desktop layout.
+            if let Err(error) = todos::restore_widgets(&handle) {
                 eprintln!("flock: could not restore the todo widget: {error}");
             }
+            // Once a minute, re-read the list so a todo's `startAt` can open its widget.
+            todos::start_watcher(&handle);
+            // The start-time check needs a list; load one without waiting for the panel.
+            todos::request_list(&handle);
 
             if let Err(error) = settings::register_shortcut(&handle) {
                 eprintln!("flock: global shortcut unavailable: {error}");

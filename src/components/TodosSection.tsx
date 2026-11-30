@@ -5,15 +5,19 @@ import {
   createTodo,
   deleteTodo,
   describeTodoError,
+  hasStarted,
   pinTodoWidget,
   refreshTodos,
+  repeatDays,
   saveTodoConfig,
   setTodoCompleted,
+  setTodoRepeat,
   styleTodoWidget,
   unpinTodoWidget,
   updateTodo,
+  WEEKDAYS,
 } from '../lib/todos';
-import type { Todo, TodoInput, TodosSnapshot } from '../lib/todos';
+import type { Todo, TodoInput, TodosSnapshot, TodoWidgetAttention } from '../lib/todos';
 
 /** `YYYY-MM-DDTHH:mm` in the user's zone, which is what `datetime-local` expects. */
 function localDateTimeInput(timestamp: number): string {
@@ -31,27 +35,39 @@ function splitDuration(totalSeconds: number): { hours: number; minutes: number; 
   };
 }
 
-function dueText(todo: Todo): string {
-  if (!todo.dueAt) return 'No deadline';
-  const due = Date.parse(todo.dueAt);
-  if (!Number.isFinite(due)) return 'No deadline';
-  const text = new Date(due).toLocaleString(undefined, {
+function localDateTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString(undefined, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function dueText(todo: Todo): string {
+  if (!todo.dueAt) return 'No deadline';
+  const due = Date.parse(todo.dueAt);
+  if (!Number.isFinite(due)) return 'No deadline';
+  const text = localDateTime(due);
   return due <= Date.now() ? `Overdue · ${text}` : `Due ${text}`;
+}
+
+function startText(todo: Todo): string | null {
+  if (!todo.startAt) return null;
+  const start = Date.parse(todo.startAt);
+  if (!Number.isFinite(start)) return null;
+  return start <= Date.now() ? `Started ${localDateTime(start)}` : `Starts ${localDateTime(start)}`;
 }
 
 function scheduleText(todo: Todo): string {
   if (todo.isCompleted) return 'Done';
-  if (todo.scheduleMode === 'none') return 'No schedule';
+  const start = startText(todo);
+  if (todo.scheduleMode === 'none') return start ?? 'No schedule';
   const duration = todo.durationSeconds
     ? ` · ${new Intl.NumberFormat().format(todo.durationSeconds)}s`
     : '';
-  return `${dueText(todo)}${duration}`;
+  return [start, dueText(todo)].filter(Boolean).join(' · ') + duration;
 }
 
 interface TodoFormProps {
@@ -73,11 +89,19 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
   const [hours, setHours] = useState(initialDuration.hours);
   const [minutes, setMinutes] = useState(initialDuration.minutes);
   const [seconds, setSeconds] = useState(initialDuration.seconds);
-  const [target, setTarget] = useState(
-    initial?.dueAt && Number.isFinite(Date.parse(initial.dueAt))
-      ? localDateTimeInput(Date.parse(initial.dueAt))
-      : '',
-  );
+  // The deadline the form started with; an untouched field resends this stored value as is.
+  const initialDueAt =
+    initial?.dueAt && Number.isFinite(Date.parse(initial.dueAt)) ? initial.dueAt : null;
+  const initialTargetText = initialDueAt ? localDateTimeInput(Date.parse(initialDueAt)) : '';
+  const [target, setTarget] = useState(initialTargetText);
+  // The same `YYYY-MM-DDTHH:mm` the input starts with, so an untouched field compares equal
+  // even though the stored ISO value has seconds and milliseconds.
+  const initialStartText =
+    initial?.startAt && Number.isFinite(Date.parse(initial.startAt))
+      ? localDateTimeInput(Date.parse(initial.startAt))
+      : '';
+  // Empty means no start time, which is different from "the start time it already has".
+  const [start, setStart] = useState(initialStartText);
   const [problem, setProblem] = useState<string | null>(null);
 
   const submit = (): void => {
@@ -91,9 +115,22 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       return;
     }
 
+    const startMs = start.trim() ? Date.parse(start) : null;
+    if (startMs !== null && !Number.isFinite(startMs)) {
+      setProblem('Pick a valid start time, or leave it empty for none.');
+      return;
+    }
+    // An untouched start keeps the stored instant, so its seconds are not truncated away.
+    const startAt =
+      startMs === null
+        ? null
+        : start.trim() === initialStartText && initial?.startAt
+          ? initial.startAt
+          : new Date(startMs).toISOString();
+
     if (mode === 'none') {
       setProblem(null);
-      void onSubmit({ title: trimmed, scheduleMode: 'none' });
+      void onSubmit({ title: trimmed, scheduleMode: 'none', startAt });
       return;
     }
 
@@ -103,17 +140,62 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
         setProblem('Set a duration greater than zero.');
         return;
       }
-      const dueAt = new Date(Date.now() + total * 1000);
+      // A start time anchors the deadline: dueAt is startAt + duration, as the API expects.
+      // When neither the start nor the duration changed the stored deadline is resent as is: the
+      // API accepts an unchanged deadline even after it passed, which keeps an overdue todo
+      // editable. A deadline this form derives, on the other hand, has to be in the future.
+      const keptDueAt =
+        start.trim() === initialStartText &&
+        initial?.durationSeconds != null &&
+        initial.durationSeconds === total
+          ? initialDueAt
+          : null;
+      if (!keptDueAt) {
+        const dueAt = (startMs ?? Date.now()) + total * 1000;
+        if (dueAt <= Date.now()) {
+          setProblem(
+            'That duration is already over from that start time. Pick a later start, a longer duration, or clear the start.',
+          );
+          return;
+        }
+        setProblem(null);
+        void onSubmit({
+          title: trimmed,
+          scheduleMode: 'hms',
+          durationSeconds: total,
+          dueAt: new Date(dueAt).toISOString(),
+          startAt,
+        });
+        return;
+      }
       setProblem(null);
       void onSubmit({
         title: trimmed,
         scheduleMode: 'hms',
         durationSeconds: total,
-        dueAt: dueAt.toISOString(),
+        dueAt: keptDueAt,
+        startAt,
       });
       return;
     }
 
+    // An untouched deadline is resent unchanged so an overdue todo can still be edited.
+    if (initialDueAt && target.trim() === initialTargetText) {
+      const kept = Date.parse(initialDueAt);
+      if (startMs !== null && startMs > kept) {
+        setProblem('The start time must not be later than the deadline.');
+        return;
+      }
+      setProblem(null);
+      void onSubmit({
+        title: trimmed,
+        scheduleMode: 'at',
+        durationSeconds: null,
+        dueAt: initialDueAt,
+        startAt,
+      });
+      return;
+    }
     const timestamp = Date.parse(target);
     if (!Number.isFinite(timestamp)) {
       setProblem('Pick a date and time.');
@@ -123,12 +205,17 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       setProblem('Pick a moment in the future.');
       return;
     }
+    if (startMs !== null && startMs > timestamp) {
+      setProblem('The start time must not be later than the deadline.');
+      return;
+    }
     setProblem(null);
     void onSubmit({
       title: trimmed,
       scheduleMode: 'at',
       durationSeconds: null,
       dueAt: new Date(timestamp).toISOString(),
+      startAt,
     });
   };
 
@@ -207,6 +294,20 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
         </label>
       ) : null}
 
+      <label className="todos__field">
+        Starts (optional, local time)
+        <input
+          className="settings__input todos__target"
+          type="datetime-local"
+          value={start}
+          onChange={(event) => setStart(event.target.value)}
+        />
+      </label>
+      <p className="settings__hint">
+        Leave it empty for no start time. The todo's widget opens by itself when the start
+        time arrives.
+      </p>
+
       {problem ? <p className="settings__warning">{problem}</p> : null}
 
       <div className="todos__formActions">
@@ -242,6 +343,8 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
   const [apiUrl, setApiUrl] = useState(config.apiUrl);
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
+  const widgetScaleValue = config.widgets[0]?.scale ?? 1;
+  const [widgetScale, setWidgetScale] = useState(widgetScaleValue);
 
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -250,13 +353,30 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
     setApiUrl(config.apiUrl);
   }, [config.apiUrl]);
 
+  // The widget size is shared state: follow it when it changes anywhere else.
+  useEffect(() => {
+    setWidgetScale(widgetScaleValue);
+  }, [widgetScaleValue]);
+
+  // Dragging the slider fires on every pixel; one style write is enough per pause.
+  useEffect(() => {
+    if (config.widgets.length === 0 || Math.abs(widgetScale - widgetScaleValue) < 0.001) return;
+    const timer = window.setTimeout(() => {
+      void styleTodoWidget({ scale: widgetScale }).catch((styleError: unknown) => {
+        setError(describeTodoError(styleError));
+      });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [widgetScale, widgetScaleValue]);
+
   // The first snapshot arrives asynchronously; only a configured connection may fetch.
   // A failed fetch is a panel error, never a reason to touch the clocks.
   useEffect(() => {
     if (!config.hasCredentials) return;
     let alive = true;
     setLoading(true);
-    refreshTodos()
+    // The mount shares any refresh a widget just made; the Refresh button always asks.
+    refreshTodos(refreshKey > 0)
       .then(() => {
         if (alive) setError(null);
       })
@@ -329,10 +449,6 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
     setConfirmingDelete(null);
     await mutate(() => deleteTodo(todo.id), 'Todo deleted.');
   };
-
-  const pinnedTodo = config.widget
-    ? (todos.find((todo) => todo.id === config.widget?.todoId) ?? null)
-    : null;
 
   const connection = (
     <div className="todos__connectionFields">
@@ -464,7 +580,9 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
 
           <ul className="todos__list">
             {todos.map((todo) => {
-              const pinned = config.widget?.todoId === todo.id;
+              const pinned = config.widgets.some((widget) => widget.todoId === todo.id);
+              const repeat = repeatDays(config, todo.id);
+              const canRepeat = todo.startAt !== null;
               return (
                 <li
                   className={todo.isCompleted ? 'todos__item todos__item--done' : 'todos__item'}
@@ -487,6 +605,50 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                     <span className="todos__title">{todo.title}</span>
                   </label>
                   <span className="todos__schedule">{scheduleText(todo)}</span>
+                  <div
+                    className="todos__repeat"
+                    role="group"
+                    aria-label={`Repeat “${todo.title}”`}
+                    title={canRepeat ? undefined : 'Set a start time to repeat this todo'}
+                  >
+                    <button
+                      type="button"
+                      className={
+                        repeat.length === 0 ? 'todos__repeatChip todos__repeatChip--on' : 'todos__repeatChip'
+                      }
+                      aria-pressed={repeat.length === 0}
+                      disabled={busy}
+                      onClick={() => void mutate(() => setTodoRepeat(todo.id, []))}
+                    >
+                      Once
+                    </button>
+                    {WEEKDAYS.map((day) => {
+                      const on = repeat.includes(day.value);
+                      return (
+                        <button
+                          key={day.value}
+                          type="button"
+                          className={
+                            on ? 'todos__repeatChip todos__repeatChip--on' : 'todos__repeatChip'
+                          }
+                          aria-pressed={on}
+                          disabled={busy || !canRepeat}
+                          onClick={() =>
+                            void mutate(() =>
+                              setTodoRepeat(
+                                todo.id,
+                                on
+                                  ? repeat.filter((value) => value !== day.value)
+                                  : [...repeat, day.value],
+                              ),
+                            )
+                          }
+                        >
+                          {day.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <div className="todos__actions">
                     <button
                       type="button"
@@ -499,7 +661,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                       type="button"
                       onClick={() =>
                         pinned
-                          ? void mutate(() => unpinTodoWidget(), 'Widget removed.')
+                          ? void mutate(() => unpinTodoWidget(todo.id), 'Widget removed.')
                           : void mutate(() => pinTodoWidget(todo.id), 'Widget pinned to the desktop.')
                       }
                       disabled={busy}
@@ -553,12 +715,43 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
             })}
           </ul>
 
-          {config.widget ? (
+          {config.widgets.length > 0 ? (
             <div className="todos__widget">
               <p className="todos__widgetHead">
-                Countdown widget
-                <span>{pinnedTodo ? pinnedTodo.title : 'The pinned todo is no longer in the list'}</span>
+                Countdown widgets
+                <span>
+                  {config.widgets.length === 1
+                    ? '1 todo on the desktop'
+                    : `${config.widgets.length} todos on the desktop`}
+                </span>
               </p>
+              <ul className="todos__widgetList">
+                {config.widgets.map((widget) => {
+                  const todo = todos.find((entry) => entry.id === widget.todoId) ?? null;
+                  const start = todo?.startAt ? Date.parse(todo.startAt) : NaN;
+                  const appears =
+                    todo && !hasStarted(todo) && Number.isFinite(start)
+                      ? ` · appears ${localDateTime(start)}`
+                      : '';
+                  return (
+                    <li key={widget.todoId}>
+                      <span>
+                        {todo ? `${todo.title}${appears}` : 'No longer in the list'}
+                        {widget.auto ? ' · automatic' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void mutate(() => unpinTodoWidget(widget.todoId), 'Widget removed.')
+                        }
+                        disabled={busy}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
               <div className="swatches" role="group" aria-label="Widget colour">
                 {DIGITAL_COLORS.map((color) => (
                   <button
@@ -566,7 +759,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                     type="button"
                     className="swatches__option"
                     style={{ background: color.value }}
-                    aria-pressed={config.widget?.color === color.value}
+                    aria-pressed={config.widgets.every((widget) => widget.color === color.value)}
                     aria-label={color.label}
                     title={color.label}
                     onClick={() => void mutate(() => styleTodoWidget({ color: color.value }))}
@@ -574,14 +767,46 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                 ))}
               </div>
               <p className="settings__hint">
-                {digitalColorLabel(config.widget.color)}. The widget counts down to the todo's
-                deadline and shows a progress bar for its duration.
+                {digitalColorLabel(config.widgets[0].color)}. Every widget counts down to its
+                todo's deadline and shows a progress bar for its duration. A todo with a start
+                time opens its own widget when that time arrives; a todo without one waits for
+                Pin widget. Pick repeat days to make it come back on each of them, like an alarm.
+                Overlapping todos each get a widget, with no count limit. A widget that opens at
+                its start time keeps animating until you hover it.
               </p>
+              <label className="todos__field">
+                Opening animation
+                <select
+                  className="settings__input settings__select"
+                  value={config.widgets[0].attention}
+                  onChange={(event) =>
+                    void mutate(() =>
+                      styleTodoWidget({ attention: event.target.value as TodoWidgetAttention }),
+                    )
+                  }
+                >
+                  <option value="rubberBand">animate__rubberBand</option>
+                  <option value="jello">animate__jello</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+              <div className="settings__range">
+                <input
+                  type="range"
+                  min={60}
+                  max={200}
+                  step={5}
+                  value={Math.round(widgetScale * 100)}
+                  aria-label="Widget size"
+                  onChange={(event) => setWidgetScale(Number(event.target.value) / 100)}
+                />
+                <output className="settings__rangeValue">{Math.round(widgetScale * 100)}%</output>
+              </div>
               <div className="settings__toggles">
                 <label className="settings__toggle">
                   <input
                     type="checkbox"
-                    checked={config.widget.neon}
+                    checked={config.widgets.every((widget) => widget.neon)}
                     onChange={(event) =>
                       void mutate(() => styleTodoWidget({ neon: event.target.checked }))
                     }
@@ -591,7 +816,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                 <label className="settings__toggle">
                   <input
                     type="checkbox"
-                    checked={config.widget.backdrop}
+                    checked={config.widgets.every((widget) => widget.backdrop)}
                     onChange={(event) =>
                       void mutate(() => styleTodoWidget({ backdrop: event.target.checked }))
                     }
@@ -599,14 +824,6 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                   Dark backdrop
                 </label>
               </div>
-              <button
-                type="button"
-                className="todos__unpin"
-                onClick={() => void mutate(() => unpinTodoWidget(), 'Widget removed.')}
-                disabled={busy}
-              >
-                Remove the desktop widget
-              </button>
             </div>
           ) : null}
         </>

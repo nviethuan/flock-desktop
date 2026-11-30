@@ -196,13 +196,13 @@ curl -sS -b "$COOKIE_JAR" \
 
 Body:
 
-| Field             | Kiểu                     | Quy tắc                                         |
-| ----------------- | ------------------------ | ----------------------------------------------- |
-| `title`           | string                   | Bắt buộc, sau trim dài 1–300 ký tự.             |
+| Field             | Kiểu                     | Quy tắc                                                                    |
+| ----------------- | ------------------------ | -------------------------------------------------------------------------- |
+| `title`           | string                   | Bắt buộc, sau trim dài 1–300 ký tự.                                        |
 | `startAt`         | ISO datetime hoặc `null` | Tuỳ chọn; giờ bắt đầu của todo, có thể ở quá khứ, hiện tại hoặc tương lai. |
-| `scheduleMode`    | string                   | `none` (mặc định), `seconds`, `hms`, hoặc `at`. |
-| `durationSeconds` | integer hoặc `null`      | Tuỳ chọn; khi có phải lớn hơn 0.                |
-| `dueAt`           | ISO datetime hoặc `null` | Tuỳ chọn; khi có phải là thời điểm tương lai.   |
+| `scheduleMode`    | string                   | `none` (mặc định), `seconds`, `hms`, hoặc `at`.                            |
+| `durationSeconds` | integer hoặc `null`      | Tuỳ chọn; khi có phải lớn hơn 0.                                           |
+| `dueAt`           | ISO datetime hoặc `null` | Tuỳ chọn; khi có phải là thời điểm tương lai.                              |
 
 Quy tắc lịch:
 
@@ -251,6 +251,8 @@ curl -sS -b "$COOKIE_JAR" \
 
 Ngoại lệ là `startAt`: nếu body **không gửi** field này thì giờ bắt đầu đang lưu được giữ nguyên; gửi `null` để xoá. Nhờ vậy client cũ (chưa biết `startAt`) không vô tình xoá giờ bắt đầu do client khác cấu hình. Đổi lại, `startAt` bị bỏ qua sẽ không được so với `dueAt`, nên khi đổi hạn hãy gửi kèm `startAt`; nếu không, server không phát hiện được giờ bắt đầu đang lưu đã muộn hơn hạn mới. Các field còn lại (`title`, `scheduleMode`, `durationSeconds`, `dueAt`) vẫn được ghi đúng như body gửi lên — bỏ `dueAt` tương đương gửi `null` — nên hãy gửi đầy đủ.
 
+Todo đã quá hạn vẫn sửa được: `PATCH` chỉ yêu cầu `dueAt` ở tương lai khi `dueAt` gửi lên khác hạn đang lưu. Gửi lại nguyên lịch cũ (kể cả hạn đã qua) để đổi `title` hay thành phần khác vẫn thành công; còn đặt hạn mới trong quá khứ vẫn trả `400`. `startAt` chỉ bị so với `dueAt` (không được muộn hơn hạn), không bắt buộc phải ở tương lai.
+
 ### Hoàn tất hoặc mở lại
 
 Đây là payload PATCH riêng, không cần gửi `title`:
@@ -281,7 +283,7 @@ Response thành công:
 
 ## 5. Mã lỗi thường gặp
 
-- `400`: ID/body không hợp lệ, lịch thiếu field cần thiết, `dueAt` không ở tương lai, hoặc `startAt` muộn hơn `dueAt` khi gửi cả hai; `delegateUsn` không tồn tại/đang bị vô hiệu hoá khi tạo hoặc cập nhật application.
+- `400`: ID/body không hợp lệ, lịch thiếu field cần thiết, `dueAt` mới hoặc vừa đổi nhưng không ở tương lai, hoặc `startAt` muộn hơn `dueAt` khi gửi cả hai; `delegateUsn` không tồn tại/đang bị vô hiệu hoá khi tạo hoặc cập nhật application.
 - `401`: session thiếu/hết hạn/không còn hợp lệ (request không dùng application credentials).
 - `403`: thiếu quyền RBAC (`todos:read/create/update/delete`); application chưa gắn `delegateUsn`; user đại diện không còn tồn tại/active; hoặc cố gắn user đại diện khác mình khi thiếu `users:update`/dùng application credential; PATCH/rotate/delete application không thuộc sở hữu khi thiếu `users:update`. Với application, policy phải được cấp trực tiếp cho application.
 - `404`: không tìm thấy todo thuộc user hiện tại (session user hoặc user đại diện của application). ID của todo người khác cũng không cho phép đọc, sửa hoặc xoá.

@@ -37,14 +37,14 @@ package.json
 tsconfig.json
 vite.config.ts
 src/
-  main.tsx                 createRoot + Suspense, routes clock / settings / todo by window label
+  main.tsx                 createRoot + Suspense, routes clock / settings / todo-* by window label
   App.tsx                  draws the clock whose id matches this window's label
   SettingsApp.tsx          settings window: clock list (add/remove/select) plus display mode,
                            format, font, size, style and time zone of the selected clock
   styles.css               transparent html/body/#root, clock + settings styles
   assets/fonts/            vendored woff2 faces + generated fonts.css + LICENSE.md
   components/Clock.tsx     drag region, analog skin host or digital text node
-  components/TodoWidget.tsx  the pinned-todo countdown window (label `todo`)
+  components/TodoWidget.tsx  one pinned-todo countdown window (label `todo-<todo id>`)
   components/TodosSection.tsx Settings → Todos: connection, CRUD list, widget choice/style
   hooks/useClockLoop.ts    rAF / 1s loop, direct setAttribute or textContent writes
   hooks/useSettings.ts     useSyncExternalStore over lib/settings
@@ -121,7 +121,7 @@ npx tauri icon src-tauri/icons/app-icon.png
   destroys it — `destroy` skips the close-to-hide handler on purpose. A new clock starts as
   a copy of the last one, offset 36 px, and `MAX_CLOCKS` is 8. `tauri.conf.json` declares no
   windows, so the window options live in `win::create_clock`; the capability matches them
-  with the glob `clock-*`.
+  with the glob `clock-*` (and the todo widgets with `todo-*`).
 - **The clock list is the clock switcher.** The panel edits whichever clock is selected;
   a double click on a clock opens the panel for *that* window (the label travels in the
   panel URL, and in a `settings://focus-clock` event when the panel is already open).
@@ -187,8 +187,37 @@ npx tauri icon src-tauri/icons/app-icon.png
 Flock can show the personal todos of a Voca Admin user. The Settings panel gains a **Todos**
 section with the connection form and the full list (create, edit title/schedule, complete,
 reopen, delete); any todo can be pinned to the desktop as an always-on-top **countdown
-widget** with a progress bar, its own colour/glow/backdrop, and a live `HH:MM:SS` (or `Nd`)
-countdown to `dueAt`.
+widget** with a progress bar, its own colour/glow/backdrop/size (60–200%), and a live
+`HH:MM:SS` (or `Nd`) countdown to `dueAt`.
+
+A todo with a `startAt` opens its widget by itself once that time has passed (and keeps
+showing it after `dueAt`, as overdue); a todo without a `startAt` only appears when the user
+pins it. The start time is edited in the todo form ("Starts", local time, empty = none); for
+a duration schedule the deadline is counted from it, and it may not be later than the
+deadline. A todo that is already overdue stays editable: the form resends the stored schedule
+untouched, and only a deadline the form derives has to be in the future. While credentials
+are saved, the cached list is checked against `startAt` on a timer aimed at the next
+`startAt` or loop occurrence (and never more than a minute away) without any API call; the list itself still syncs only on panel refresh, widget open
+and after a mutation, plus once in the background when a session has not loaded a list yet
+(on launch, or while the panel has never been opened) so `startAt` can still open a widget.
+A failed background load is retried after five minutes, not every minute. Completing the todo of an automatic widget closes that widget; the
+other started todos keep theirs. Unpinning an automatic widget records the todo as dismissed
+so the next check does not reopen it; unpinning a scheduled todo that has already started is
+recorded too, or the same check would put it straight back. Unpinning a todo that has **not**
+started yet is not a dismissal: it opens by itself at `startAt`, like any other scheduled
+todo. Each todo can also loop: next to **Once** the list shows Mon–Sun chips, and a selected
+weekday makes the todo behave like an alarm — the widget opens again at the local time of day
+of its `startAt` on every selected day, starting from that first `startAt`, and the current
+occurrence counts down its own deadline (the deadline keeps its distance from the start).
+Removing a looping widget only skips that occurrence; the next selected day opens it again.
+Ticking it off does the same: the widget closes for that occurrence and the next selected day
+opens a fresh one. The API stores a single `isCompleted` flag, so Flock remembers locally
+which occurrence was ticked (the panel keeps showing the server's value).
+Repeat days are Flock-local (kept in `todos.json`): the API has no repeat field, so the todo
+itself stays a single record. The start check itself stays quiet on stderr; only a change is logged: a todo reaching
+its `startAt` and its widget opening (`opened the todo widget for …`) or a widget that could
+not be opened/shown, plus the outcome of a background list load. A running app therefore does
+not write a line every minute.
 
 - **API URL:** `https://www.huannguyen.blog/api/todos` (configurable, https only;
   `http://localhost` is allowed for development).
@@ -196,7 +225,7 @@ countdown to `dueAt`.
   `x-api-secret`. The Application needs the `todos:read/create/update/delete` policies and
   an explicit `delegateUsn`; no request carries a user id and ownership is derived server-side.
 - **Where config lives:** `todos.json` (via `tauri-plugin-store`) holds the API URL, a masked
-  key hint, `hasCredentials` and the pinned-widget choice. It is separate from the clock
+  key hint, `hasCredentials` and every widget's position/look. It is separate from the clock
   `settings.json`; no todo field or credential ever enters the clock snapshot.
 - **Where secrets live:** the key and secret are written to the OS credential store
   (macOS Keychain, Windows Credential Manager, Linux Secret Service) through `keyring`, read
@@ -215,6 +244,30 @@ it, confirm the desktop widget counts down and survives a relaunch, then unpin a
 
 ## Manual test checklist
 
+### Todos and `startAt`
+
+- [ ] A todo **without** `startAt` shows no widget until "Pin widget". Unpin it, have the
+  admin add a `startAt`, and it still opens on its own at that time (the earlier unpin did
+  not dismiss it).
+- [ ] A todo **with** a future `startAt` starts with no widget on screen; when the time
+  passes (the check is timed to that moment on the cached list, with no API call) its widget
+  appears without clicking Pin.
+- [ ] Completing an automatically opened todo closes only that widget. Another todo that has
+  already started opens its own widget, and its position/colour/neon/backdrop/size match the
+  last widget the user styled.
+- [ ] An automatically opened widget keeps showing after `dueAt`, with the "Overdue" badge
+  and a `+` countdown, instead of disappearing.
+- [ ] Overlapping todos each get their own window (no count limit); new windows cascade
+  slightly instead of stacking exactly, and each one is dragged and remembered separately.
+- [ ] Unpinning an automatic (or `startAt`) widget keeps it closed after the next start
+  check, while unpinning a todo with no `startAt` does not affect any later `startAt`.
+- [ ] Quit and relaunch: saved widgets return where they were, and a widget whose `startAt`
+  is still in the future stays hidden until then.
+- [ ] Offline with credentials saved: the start check makes no API call, and cached widgets
+  still open and close by `startAt`.
+- [ ] Tray → Hide clocks hides the todo widgets too, Show brings back only the widgets whose
+  `startAt` has passed, and a widget that opens while hidden waits for the next Show.
+
 ### macOS
 
 - [ ] Window is 220×220, frameless, transparent, always on top.
@@ -224,7 +277,7 @@ it, confirm the desktop widget counts down and survives a relaunch, then unpin a
 - [ ] Settings → Display → Countdown accepts a duration from 1 second to 99:59:59, starts/pauses/resets it, switches between "Run for a duration" (only the h/m/s fields show) and "Run until a time" (only the end date/time shows, and Start counts down to exactly that moment), offers Resume after Pause, continues across relaunch, switches between `HH:MM:SS` and total seconds, can animate each tick with no effect, `animate__jello` or `animate__rubberBand` during the last N seconds (default 10, max 60), and can sound an OS alert tone when it reaches zero (system default or any tone in the OS sound library, still audible while the clocks are hidden) and repeat that tone every second over the last 0–15 seconds (0 = off).
 - [ ] Drag anywhere on the clock to move it; dragging an edge must not resize it. In analog mode the window stays square (Size slider) and the face scales to fill it; position/size survive quit + relaunch.
 - [ ] `Cmd+Shift+O` toggles click-through both ways; tray "Click-through" also restores input.
-- [ ] Tray: Show/Hide label flips (and hides/shows every clock), Always on top checkmark toggles, opacity 100/80/60/40 applies, all five built-in skins load on every clock and can also be picked in Settings → Skin (tiles show the same face, hands at ten past ten), custom SVG loads into the focused clock or is rejected with a notice, time zone changes the displayed time, Launch at login adds/removes the login item.
+- [ ] Tray: Show/Hide label flips (and hides/shows every clock and todo widget), Always on top checkmark toggles, opacity 100/80/60/40 applies, all five built-in skins load on every clock and can also be picked in Settings → Skin (tiles show the same face, hands at ten past ten), custom SVG loads into the focused clock or is rejected with a notice, time zone changes the displayed time, Launch at login adds/removes the login item.
 - [ ] "Quit Flock" at the bottom of the panel and the tray's "Quit Flock" both exit the app and keep the clock positions for the next launch.
 - [ ] Tray → Settings… opens the panel beside the clock; switching to Digital shows `HH:mm`, typing `hh:mm:ss A` or `yyyy-MM-dd HH:mm` updates the clock live, Countdown supports `HH:MM:SS` and total seconds, each of the six fonts renders in its own face, the Size slider (10–100 px) resizes the readout and the window hugs it, and Style → colour swatch + "Neon glow" + "Dark backdrop" repaint it (off = transparent, floating time).
 - [ ] Minimise or hide the clock: CPU drops to ~0% in Activity Monitor; restore and it resumes on the correct second.
@@ -264,11 +317,15 @@ it, confirm the desktop widget counts down and survives a relaunch, then unpin a
   double click, so it is not part of the clock's always-on-top stack. It opens beside the
   clock it will edit when there is room on the monitor, otherwise centred; while it is open,
   clicking a clock still drags that clock.
-- **One pinned todo at a time.** The countdown widget is a second desktop window type: pinning
-  another todo moves the same window to it, and its position/colour/backdrop live in
-  `todos.json`, not in the clock settings. Its todo list refreshes when the widget opens, when
-  the panel refreshes, and after every mutation in Flock; changes made on another device show
-  up on the next refresh, not instantly.
+- **One widget per todo, no count limit.** Each todo widget is its own desktop window
+  labelled `todo-<id>`: pinning another todo adds a window instead of moving the previous one,
+  so overlapping todos can all be on screen. Position, colour, glow, backdrop and size live in
+  `todos.json`, not in the clock settings; the last look and position are kept there too, so
+  an automatic widget reappears exactly where and how the user left one. The list refreshes
+  when a widget opens, when the panel refreshes, and after every mutation in Flock; changes
+  made on another device show up on the next refresh, not instantly. Only the `startAt` widget
+  check runs once a minute,
+  and it uses the cached list rather than calling the API.
 - **Tray look items are all-or-nothing.** Display (Analog, Digital or Countdown), Skin, Font and Time zone apply to every
   clock at once; a checkmark is shown only when all clocks agree, so a mixed set reads as
   unchecked. Per-clock styling lives in the panel's clock list.

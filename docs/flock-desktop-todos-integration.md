@@ -125,7 +125,7 @@ The persisted record may contain timestamps and server fields in addition to the
 - `startAt`: optional/null ISO datetime (for example `2026-12-01T09:00:00.000Z`) for when the todo should start. It may be in the past, now or the future; `null` or an omitted field means “not configured”. The server only stores it and never derives `dueAt` (or anything else) from it. The timing convention for clients: for `seconds`/`hms`, compute `dueAt` as `startAt + durationSeconds` when `startAt` is set, and as `now + durationSeconds` when it is not; `at` mode takes `dueAt` from the chosen time and does not use `startAt` for the deadline. Keep `startAt <= dueAt`: `POST /api/todos` and `PATCH /api/todos/:id` return `400` when the body supplies both values and `startAt` is later than `dueAt`. Only `at` mode can violate this, since duration modes derive `dueAt` from `startAt`. Validate it in the UI too so the user sees the problem before a request is sent.
 - `scheduleMode`: optional on create (defaults to `none`); values are `none`, `seconds`, `hms`, or `at`.
 - `durationSeconds`: optional/null or a positive integer.
-- `dueAt`: optional/null ISO datetime. A supplied date must be in the future.
+- `dueAt`: optional/null ISO datetime. A supplied date must be in the future when the deadline is new or changed; a PATCH that keeps the stored `dueAt` (for example an already overdue todo) is still accepted, so editing the content of an overdue todo works.
 - `none`: send no duration/deadline (omit them or send `null`).
 - `seconds`: send positive total seconds **and** a future ISO `dueAt`.
 - `hms`: despite the name, the API does **not** parse an `HH:MM:SS` string. Convert it client-side to a positive integer number of seconds and send that as `durationSeconds`, plus a future ISO `dueAt`. Hours may exceed 24; minutes and seconds must be 00–59 if the UI accepts this format.
@@ -210,6 +210,8 @@ Include the relevant `durationSeconds` and `dueAt` fields for timed modes. Do no
 
 `startAt` is the one exception to the full-payload rule: **if the PATCH body omits it, the stored start time is left unchanged**; send `null` to clear it. A client that predates the field (or never edits the start time) therefore cannot wipe a start time configured elsewhere. The other content/schedule fields (`title`, `scheduleMode`, `durationSeconds`, `dueAt`) are still written exactly as sent, so send them in full. Because an omitted `startAt` is not compared with `dueAt`, include `startAt` whenever you change the deadline — otherwise the server cannot reject a stored start time that is later than the new `dueAt`.
 
+An overdue todo stays editable: `PATCH` requires `dueAt` to be in the future only when the submitted `dueAt` differs from the stored one, and `startAt` is only checked against `dueAt` (it may be in the past, or already elapsed). Resending the stored schedule while changing the title therefore succeeds; sending a _new_ deadline in the past still returns `400`.
+
 ### Complete/reopen
 
 Completion has a separate minimal PATCH shape:
@@ -239,7 +241,7 @@ The server filters update/delete by both the requested todo ID and the current u
 
 ## 6. Error handling
 
-- `400`: malformed ID/body, invalid schedule values, a deadline that is not in the future, or a `startAt` later than `dueAt` when both are supplied. Show a useful validation message and preserve the user's form values.
+- `400`: malformed ID/body, invalid schedule values, a new/changed deadline that is not in the future, or a `startAt` later than `dueAt` when both are supplied. Show a useful validation message and preserve the user's form values.
 - `401`: no session or an invalid/revoked session (when no Application credential is supplied). Clear the session only when it is actually invalid/revoked; network/temporary service failures are not logout.
 - `403`: the Application has no `delegateUsn`, the delegated user is missing/inactive, the caller lacks the relevant `todos:<action>` permission, or an attempt was made to bind another user's delegation without `users:update`/with Application credentials; an Application PATCH/rotate/delete was attempted by a non-owner without `users:update`. Explain which condition applies where possible; do not loop/retry.
 - `404`: todo not found for this user. This also protects against access to another user's todo.

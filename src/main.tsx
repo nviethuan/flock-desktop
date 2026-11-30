@@ -20,7 +20,7 @@ const label = currentLabel();
 if (label === 'settings') {
   document.body.classList.add('window--settings');
 }
-if (label === 'todo') {
+if (label.startsWith('todo-')) {
   document.body.classList.add('window--todo');
 }
 
@@ -33,7 +33,13 @@ if (!container) {
 createRoot(container).render(
   <StrictMode>
     <Suspense fallback={null}>
-      {label === 'settings' ? <SettingsApp /> : label === 'todo' ? <TodoWidget /> : <App />}
+      {label === 'settings' ? (
+        <SettingsApp />
+      ) : label.startsWith('todo-') ? (
+        <TodoWidget />
+      ) : (
+        <App />
+      )}
     </Suspense>
   </StrictMode>,
 );

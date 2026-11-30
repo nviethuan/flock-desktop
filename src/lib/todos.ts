@@ -8,10 +8,26 @@ export const TODO_CHANGED = 'todos://changed';
 
 export type TodoScheduleMode = 'none' | 'seconds' | 'hms' | 'at';
 
+/** Animation played when a widget opens at its todo's `startAt`. */
+export type TodoWidgetAttention = 'rubberBand' | 'jello' | 'none';
+
+/** Day chips in the order the panel shows them: Monday first, Sunday last. */
+export const WEEKDAYS: { value: number; label: string }[] = [
+  { value: 1, label: 'Mon' },
+  { value: 2, label: 'Tue' },
+  { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' },
+  { value: 5, label: 'Fri' },
+  { value: 6, label: 'Sat' },
+  { value: 0, label: 'Sun' },
+];
+
 /** The fields the API contract guarantees; the server may send more, which is ignored. */
 export interface Todo {
   id: string;
   title: string;
+  /** ISO-8601 start time; `null` means the todo has no start and needs a manual pin. */
+  startAt: string | null;
   scheduleMode: TodoScheduleMode;
   durationSeconds: number | null;
   dueAt: string | null;
@@ -29,10 +45,20 @@ export interface TodoInput {
   scheduleMode: TodoScheduleMode;
   durationSeconds?: number | null;
   dueAt?: string | null;
+  /** ISO-8601 start time; `null` clears it. */
+  startAt?: string | null;
 }
 
 export interface TodoWidgetSettings {
   todoId: string;
+  /** Opened by the todo's `startAt` rather than pinned by the user. */
+  auto: boolean;
+  /** Size factor for the whole widget (0.6–2). */
+  scale: number;
+  /** Opening animation for an automatically shown widget. */
+  attention: TodoWidgetAttention;
+  /** True until the user first hovers the widget that just opened. */
+  attentionPending: boolean;
   x: number | null;
   y: number | null;
   /** `#rrggbb`, from `DIGITAL_COLORS` in `lib/colors.ts`. */
@@ -41,12 +67,22 @@ export interface TodoWidgetSettings {
   backdrop: boolean;
 }
 
+/** A todo that comes back on the same local weekdays, like an alarm. */
+export interface TodoRepeat {
+  todoId: string;
+  /** Local weekdays, `0` = Sunday … `6` = Saturday; empty means “once”. */
+  days: number[];
+}
+
 export interface TodoConfig {
   apiUrl: string;
   /** Last characters of the saved key id, for display only. */
   keyHint: string;
   hasCredentials: boolean;
-  widget: TodoWidgetSettings | null;
+  /** Every widget on the desktop, one per todo; there is no count limit. */
+  widgets: TodoWidgetSettings[];
+  /** Weekday loops; a todo without an entry runs once. */
+  repeats: TodoRepeat[];
 }
 
 export interface TodosSnapshot {
@@ -65,6 +101,8 @@ export interface TodoWidgetPatch {
   color?: string;
   neon?: boolean;
   backdrop?: boolean;
+  scale?: number;
+  attention?: TodoWidgetAttention;
 }
 
 /** Errors arrive as `{ status, message }` from Rust; 0 means local/transport. */
@@ -94,7 +132,8 @@ const EMPTY: TodosSnapshot = {
     apiUrl: DEFAULT_TODO_API_URL,
     keyHint: '',
     hasCredentials: false,
-    widget: null,
+    widgets: [],
+    repeats: [],
   },
   todos: [],
 };
@@ -161,9 +200,13 @@ export async function saveTodoConfig(patch: TodoConfigPatch): Promise<TodosSnaps
   return run('todos_set_config', { patch });
 }
 
-/** Fetches the list. Throws `TodosError` with the API's status and a readable message. */
-export async function refreshTodos(): Promise<TodosSnapshot> {
-  return run('todos_refresh');
+/**
+ * Fetches the list. `force` skips the shared-refresh short circuit; windows opening together
+ * only trigger one request, and the rest receive the list through `todos://changed`.
+ * Throws `TodosError` with the API's status and a readable message.
+ */
+export async function refreshTodos(force = false): Promise<TodosSnapshot> {
+  return run('todos_refresh', { force });
 }
 
 export async function createTodo(input: TodoInput): Promise<TodosSnapshot> {
@@ -191,16 +234,92 @@ export async function pinTodoWidget(todoId: string): Promise<TodosSnapshot> {
   return run('todo_widget_pin', { todoId });
 }
 
-export async function unpinTodoWidget(): Promise<TodosSnapshot> {
-  return run('todo_widget_unpin');
+export async function unpinTodoWidget(todoId: string): Promise<TodosSnapshot> {
+  return run('todo_widget_unpin', { todoId });
+}
+
+/**
+ * Sets the local weekdays a todo comes back on, or `[]` for “once”. Like an alarm, a loop
+ * opens the widget at its start time on each selected day, from its first `startAt` on.
+ */
+export async function setTodoRepeat(todoId: string, days: number[]): Promise<TodosSnapshot> {
+  return run('todo_set_repeat', { todoId, days });
 }
 
 export async function styleTodoWidget(patch: TodoWidgetPatch): Promise<TodosSnapshot> {
   return run('todo_widget_style', { patch });
 }
 
+/** Stops the opening animation of one widget once the user has hovered it. */
+export async function acknowledgeTodoWidgetAttention(todoId: string): Promise<TodosSnapshot> {
+  return run('todo_widget_attention', { todoId });
+}
+
 export function describeTodoError(error: unknown): string {
   return toTodosError(error).message;
+}
+
+/** `startAt` in milliseconds, or `null` when the todo has no start time. */
+export function startAtMs(todo: Todo): number | null {
+  if (!todo.startAt) return null;
+  const start = Date.parse(todo.startAt);
+  return Number.isFinite(start) ? start : null;
+}
+
+/** Whether the widget may show this todo now: no start time, or its start has arrived. */
+export function hasStarted(todo: Todo, now = Date.now()): boolean {
+  const start = startAtMs(todo);
+  return start === null || start <= now;
+}
+
+/** The weekdays this todo loops on; empty means it runs once. */
+export function repeatDays(config: TodoConfig, todoId: string): number[] {
+  return config.repeats.find((entry) => entry.todoId === todoId)?.days ?? [];
+}
+
+/**
+ * The latest moment a repeating todo should have opened at: its `startAt` weekday and time
+ * of day, moved to the most recent selected day. `null` before the first one.
+ */
+export function occurrenceMs(todo: Todo, days: number[], now = Date.now()): number | null {
+  const start = startAtMs(todo);
+  if (start === null) return null;
+  if (days.length === 0) return start <= now ? start : null;
+  const first = new Date(start);
+  let latest: number | null = null;
+  for (let back = 0; back <= 6; back += 1) {
+    const candidate = new Date(now);
+    candidate.setDate(candidate.getDate() - back);
+    candidate.setHours(
+      first.getHours(),
+      first.getMinutes(),
+      first.getSeconds(),
+      first.getMilliseconds(),
+    );
+    const at = candidate.getTime();
+    if (at > now || at < start || !days.includes(candidate.getDay())) continue;
+    if (latest === null || at > latest) latest = at;
+  }
+  return latest;
+}
+
+/**
+ * The todo as the current occurrence shows it: a loop counts down again each time it opens
+ * (the deadline keeps its distance from the start), instead of showing last week's overdue
+ * deadline. A todo that runs once, or has not come round yet, is returned unchanged.
+ */
+export function withRepeatTiming(todo: Todo, days: number[], now = Date.now()): Todo {
+  if (days.length === 0) return todo;
+  const start = startAtMs(todo);
+  const at = occurrenceMs(todo, days, now);
+  if (start === null || at === null) return todo;
+  const due = todo.dueAt ? Date.parse(todo.dueAt) : NaN;
+  const shifted = Number.isFinite(due) ? due + (at - start) : NaN;
+  return {
+    ...todo,
+    startAt: new Date(at).toISOString(),
+    dueAt: Number.isFinite(shifted) ? new Date(shifted).toISOString() : todo.dueAt,
+  };
 }
 
 /** Milliseconds left until the deadline; negative when overdue, `null` without a deadline. */

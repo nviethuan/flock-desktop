@@ -1060,6 +1060,41 @@ body.window--settings {
   font-size: 10.5px;
 }
 
+.todos__repeat {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 22px;
+}
+
+.todos__repeatChip {
+  min-width: 30px;
+  padding: 3px 6px;
+  border: 1px solid #2a3442;
+  border-radius: 6px;
+  background: #1a2029;
+  color: #9aa8bd;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.todos__repeatChip:hover:not(:disabled) {
+  border-color: #4d7fd4;
+  color: #f4f8ff;
+}
+
+.todos__repeatChip--on {
+  border-color: #4d7fd4;
+  background: #21314a;
+  color: #f4f8ff;
+}
+
+.todos__repeatChip:disabled {
+  color: #5a6575;
+  cursor: not-allowed;
+}
+
 .todos__actions {
   padding-left: 22px;
 }
@@ -1126,6 +1161,29 @@ body.window--settings {
   text-transform: none;
 }
 
+.todos__widgetList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.todos__widgetList li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.todos__widgetList span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .todos__unpin {
   align-self: flex-start;
 }
@@ -1171,6 +1229,11 @@ body.window--todo {
   touch-action: none;
 }
 
+/* A widget that just opened at its start time keeps nudging until the first hover. */
+.todo-widget--attention {
+  animation-iteration-count: infinite;
+}
+
 .todo-widget__card {
   display: flex;
   flex-direction: column;
@@ -1180,7 +1243,7 @@ body.window--todo {
   border: 1px solid color-mix(in srgb, var(--todo-accent, #f3f7ff) 28%, transparent);
   border-radius: 16px;
   background: rgb(10 14 20 / 82%);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+  /* No halo outside the card: the widget floats as a flat panel on the wallpaper. */
 }
 
 /* Without the backdrop the widget floats: no panel, no border, just type and glow. */

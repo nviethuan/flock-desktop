@@ -11,11 +11,14 @@ import { digitalTextStyle, resolveDigitalColor } from '../lib/colors';
 import { beginWindowDrag } from '../lib/drag';
 import { fontStack } from '../lib/fonts';
 import {
+  acknowledgeTodoWidgetAttention,
   formatRemaining,
   refreshTodos,
   remainingMs,
+  repeatDays,
   todoProgress,
   unpinTodoWidget,
+  withRepeatTiming,
 } from '../lib/todos';
 import type { Todo } from '../lib/todos';
 
@@ -32,15 +35,26 @@ function dueLabel(todo: Todo): string {
   });
 }
 
+/** Window label `todo-<id>` names the todo this window shows. */
+const todoId = (() => {
+  try {
+    const label = getCurrentWindow().label;
+    return label.startsWith('todo-') ? label.slice(5) : '';
+  } catch {
+    return '';
+  }
+})();
+
 /**
- * The pinned-todo widget: a transparent, always-on-top window that shows one todo and a
- * live countdown to its deadline. It is display-only — CRUD lives in Settings — but the
- * card can be dragged and double-clicked to open the panel.
+ * One todo widget: a transparent, always-on-top window that shows a single todo and a
+ * live countdown to its deadline. Several can be open at once, one per todo. It is
+ * display-only — CRUD lives in Settings — but the card can be dragged and double-clicked
+ * to open the panel.
  */
 export default function TodoWidget() {
   const snapshot = useTodos();
   const [now, setNow] = useState(() => Date.now());
-  const widget = snapshot.config.widget;
+  const widget = snapshot.config.widgets.find((entry) => entry.todoId === todoId) ?? null;
 
   // The close button is chrome, not content: it shows for the first three seconds, then
   // only while the pointer is over the widget or keyboard focus is inside it.
@@ -85,7 +99,15 @@ export default function TodoWidget() {
     ? 'todo-widget__unpin'
     : 'todo-widget__unpin todo-widget__unpin--hidden';
   const revealProps = {
-    onPointerEnter: () => setHovered(true),
+    onPointerEnter: () => {
+      setHovered(true);
+      // Hovering ends the arrival animation for good, not just while the pointer is here.
+      if (widget?.attentionPending) {
+        void acknowledgeTodoWidgetAttention(todoId).catch(() => {
+          /* the local hover state already stopped the animation */
+        });
+      }
+    },
     onPointerLeave: () => setHovered(false),
     onFocus: () => setFocusWithin(true),
     onBlur: (event: ReactFocusEvent<HTMLDivElement>) => {
@@ -109,6 +131,7 @@ export default function TodoWidget() {
   if (!widget) return null;
 
   const todo = snapshot.todos.find((entry) => entry.id === widget.todoId) ?? null;
+  const days = repeatDays(snapshot.config, widget.todoId);
   const accent = resolveDigitalColor(widget.color);
 
   const openSettings = (): void => {
@@ -128,18 +151,25 @@ export default function TodoWidget() {
 
   const unpin = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     event.stopPropagation();
-    void unpinTodoWidget().catch(() => {
+    void unpinTodoWidget(todoId).catch(() => {
       /* the widget closes when Rust removes it; a failure must not trap the pointer */
     });
   };
 
-  const cardStyle = { '--todo-accent': accent } as CSSProperties;
+  // `zoom` scales the whole card to the window size set by the Settings slider.
+  // A widget that just opened at its start time nudges until the first hover.
+  const attentionClass =
+    widget.attentionPending && widget.attention !== 'none' && !hovered
+      ? ` todo-widget--attention animate__animated animate__${widget.attention}`
+      : '';
+
+  const cardStyle = { '--todo-accent': accent, zoom: widget.scale } as CSSProperties;
 
 
   if (!todo) {
     return (
       <div
-        className="todo-widget"
+        className={`todo-widget${attentionClass}`}
         style={cardStyle}
         onPointerDown={beginDrag}
         onDoubleClick={openSettings}
@@ -168,10 +198,14 @@ export default function TodoWidget() {
     );
   }
 
-  const remaining = remainingMs(todo, now);
-  const done = todo.isCompleted;
+  // A loop counts down to its current occurrence, not to the first one that already passed.
+  const shown = withRepeatTiming(todo, days, now);
+  const remaining = remainingMs(shown, now);
+  // A loop's tick only finishes the occurrence on screen (Rust reopens the widget on the next
+  // selected day), so a loop counts down again instead of staying DONE.
+  const done = todo.isCompleted && days.length === 0;
   const overdue = !done && remaining !== null && remaining < 0;
-  const progress = done ? null : todoProgress(todo, now);
+  const progress = done ? null : todoProgress(shown, now);
 
   const countdown = done
     ? 'DONE'
@@ -182,14 +216,14 @@ export default function TodoWidget() {
         : formatRemaining(remaining);
 
   const footer = done
-    ? `Completed · ${dueLabel(todo)}`
+    ? `Completed · ${dueLabel(shown)}`
     : overdue
-      ? `Was due ${dueLabel(todo)}`
-      : dueLabel(todo);
+      ? `Was due ${dueLabel(shown)}`
+      : dueLabel(shown);
 
   return (
     <div
-      className="todo-widget"
+      className={`todo-widget${attentionClass}`}
       style={cardStyle}
       onPointerDown={beginDrag}
       onDoubleClick={openSettings}

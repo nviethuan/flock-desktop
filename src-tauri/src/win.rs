@@ -301,10 +301,15 @@ pub fn platform() -> &'static str {
 }
 
 /// Command behind the clock's double click: the same panel the tray opens, focused on the
-/// clock that was double-clicked.
+/// clock that was double-clicked. A todo widget's label is not a clock, so it opens the panel
+/// without naming one instead of sending `todo-<id>` as the focus target.
 #[tauri::command]
 pub fn show_settings(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    open_settings(&app, Some(window.label().to_string()))
+    let label = window.label().to_string();
+    if label.starts_with(crate::todos::TODO_WIDGET_PREFIX) {
+        return open_settings(&app, None);
+    }
+    open_settings(&app, Some(label))
 }
 
 /// Quit from the panel: same path as the tray's Quit (save bounds, then leave).
@@ -430,17 +435,19 @@ fn position_beside_clock(app: &AppHandle, clock: Option<&str>) -> Option<(f64, f
     None
 }
 
-/// Hides every clock, or brings them all back.
+/// Hides every clock and todo widget, or brings them all back.
 pub fn toggle_visibility(app: &AppHandle) {
-    let windows = clock_windows(app);
-    if windows.is_empty() {
+    let clocks = clock_windows(app);
+    let widgets = crate::todos::widget_windows(app);
+    if clocks.is_empty() && widgets.is_empty() {
         return;
     }
-    let visible = windows
+    let visible = clocks
         .iter()
+        .chain(widgets.iter())
         .any(|window| window.is_visible().unwrap_or(true));
 
-    for window in &windows {
+    for window in &clocks {
         if visible {
             let _ = window.hide();
         } else {
@@ -448,6 +455,8 @@ pub fn toggle_visibility(app: &AppHandle) {
         }
         let _ = app.emit_to(window.label(), VISIBILITY_CHANGED, !visible);
     }
+    // Todo widgets share the switch; showing them again still respects each `startAt`.
+    crate::todos::set_widgets_visible(app, !visible);
 
     crate::tray::refresh(app);
 }
