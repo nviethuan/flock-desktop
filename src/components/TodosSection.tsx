@@ -16,6 +16,7 @@ import {
   unpinTodoWidget,
   updateTodo,
   WEEKDAYS,
+  wouldChainInCycle,
 } from '../lib/todos';
 import type { Todo, TodoInput, TodosSnapshot, TodoWidgetAttention } from '../lib/todos';
 
@@ -72,13 +73,15 @@ function scheduleText(todo: Todo): string {
 
 interface TodoFormProps {
   initial?: Todo;
+  /** The whole list, for the “starts after” picker. */
+  todos: Todo[];
   submitLabel: string;
   busy: boolean;
   onSubmit: (input: TodoInput) => Promise<void> | void;
   onCancel: () => void;
 }
 
-function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormProps) {
+function TodoForm({ initial, todos, submitLabel, busy, onSubmit, onCancel }: TodoFormProps) {
   const initialDuration = initial?.durationSeconds
     ? splitDuration(initial.durationSeconds)
     : { hours: 0, minutes: 30, seconds: 0 };
@@ -102,6 +105,21 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       : '';
   // Empty means no start time, which is different from "the start time it already has".
   const [start, setStart] = useState(initialStartText);
+  // The chain link; a chained todo takes its start from the todo it follows instead of
+  // from the start field, so the server ignores whatever start time is sent with it.
+  const [chainAfter, setChainAfter] = useState(initial?.startAfterId ?? '');
+  const chained = chainAfter !== '';
+  const predecessor = chained
+    ? (todos.find((todo) => todo.id === chainAfter) ?? null)
+    : null;
+  const predecessorDue =
+    predecessor?.dueAt && Number.isFinite(Date.parse(predecessor.dueAt))
+      ? predecessor.dueAt
+      : null;
+  // Chaining after the todo itself, or after one of its followers, would close a loop.
+  const chainOptions = todos.filter(
+    (todo) => todo.id !== initial?.id && !wouldChainInCycle(todos, initial?.id ?? '', todo.id),
+  );
   const [problem, setProblem] = useState<string | null>(null);
 
   const submit = (): void => {
@@ -127,10 +145,20 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
         : start.trim() === initialStartText && initial?.startAt
           ? initial.startAt
           : new Date(startMs).toISOString();
+    // Omitting the field keeps the stored chain; `null` detaches this todo from it.
+    const startAfterId: string | null | undefined = chained
+      ? chainAfter
+      : initial?.startAfterId
+        ? null
+        : undefined;
+    // A chained todo does not carry a start time of its own: the server derives it.
+    const startField = chained ? {} : { startAt };
+    // The start a chained todo will get from the todo it follows, when that one has a deadline.
+    const chainedStartMs = predecessorDue ? Date.parse(predecessorDue) : null;
 
     if (mode === 'none') {
       setProblem(null);
-      void onSubmit({ title: trimmed, scheduleMode: 'none', startAt });
+      void onSubmit({ title: trimmed, scheduleMode: 'none', startAfterId, ...startField });
       return;
     }
 
@@ -138,6 +166,18 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       const total = hours * 3600 + minutes * 60 + seconds;
       if (total <= 0) {
         setProblem('Set a duration greater than zero.');
+        return;
+      }
+      // The deadline follows the predecessor's deadline, so the server derives it; only a
+      // freestanding todo needs one computed here.
+      if (chained) {
+        setProblem(null);
+        void onSubmit({
+          title: trimmed,
+          scheduleMode: 'hms',
+          durationSeconds: total,
+          startAfterId,
+        });
         return;
       }
       // A start time anchors the deadline: dueAt is startAt + duration, as the API expects.
@@ -182,7 +222,8 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
     // An untouched deadline is resent unchanged so an overdue todo can still be edited.
     if (initialDueAt && target.trim() === initialTargetText) {
       const kept = Date.parse(initialDueAt);
-      if (startMs !== null && startMs > kept) {
+      const earliest = chained ? chainedStartMs : startMs;
+      if (earliest !== null && earliest > kept) {
         setProblem('The start time must not be later than the deadline.');
         return;
       }
@@ -192,7 +233,8 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
         scheduleMode: 'at',
         durationSeconds: null,
         dueAt: initialDueAt,
-        startAt,
+        startAfterId,
+        ...startField,
       });
       return;
     }
@@ -205,7 +247,8 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       setProblem('Pick a moment in the future.');
       return;
     }
-    if (startMs !== null && startMs > timestamp) {
+    const earliest = chained ? chainedStartMs : startMs;
+    if (earliest !== null && earliest > timestamp) {
       setProblem('The start time must not be later than the deadline.');
       return;
     }
@@ -215,7 +258,8 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
       scheduleMode: 'at',
       durationSeconds: null,
       dueAt: new Date(timestamp).toISOString(),
-      startAt,
+      startAfterId,
+      ...startField,
     });
   };
 
@@ -245,6 +289,43 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
           <option value="until">Until a date and time</option>
         </select>
       </label>
+
+      <label className="todos__field">
+        Starts after (optional)
+        <select
+          className="settings__input settings__select"
+          value={chainAfter}
+          onChange={(event) => setChainAfter(event.target.value)}
+        >
+          <option value="">Its own start time</option>
+          {chainOptions.map((todo) => (
+            <option key={todo.id} value={todo.id}>
+              {todo.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      {chained ? (
+        <p className="settings__hint">
+          {predecessor
+            ? predecessorDue
+              ? `Starts when “${predecessor.title}” ends (${localDateTime(Date.parse(predecessorDue))}).`
+              : `Starts when “${predecessor.title}” ends; that todo has no deadline yet.`
+            : 'Starts after another todo.'}
+          {mode === 'duration' && predecessorDue
+            ? ` This todo then ends ${localDateTime(
+                Date.parse(predecessorDue) + (hours * 3600 + minutes * 60 + seconds) * 1000,
+              )}.`
+            : ''}
+          {mode === 'until' ? ' The deadline below still has to be after that start.' : ''}
+          {' '}Moving the earlier deadline moves this todo too.
+        </p>
+      ) : (
+        <p className="settings__hint">
+          Chain this todo after another one so it begins when that one ends. Editing the
+          earlier deadline then shifts the rest of the chain.
+        </p>
+      )}
 
       {mode === 'duration' ? (
         <div className="todos__duration">
@@ -294,19 +375,23 @@ function TodoForm({ initial, submitLabel, busy, onSubmit, onCancel }: TodoFormPr
         </label>
       ) : null}
 
-      <label className="todos__field">
-        Starts (optional, local time)
-        <input
-          className="settings__input todos__target"
-          type="datetime-local"
-          value={start}
-          onChange={(event) => setStart(event.target.value)}
-        />
-      </label>
-      <p className="settings__hint">
-        Leave it empty for no start time. The todo's widget opens by itself when the start
-        time arrives.
-      </p>
+      {chained ? null : (
+        <>
+          <label className="todos__field">
+            Starts (optional, local time)
+            <input
+              className="settings__input todos__target"
+              type="datetime-local"
+              value={start}
+              onChange={(event) => setStart(event.target.value)}
+            />
+          </label>
+          <p className="settings__hint">
+            Leave it empty for no start time. The todo's widget opens by itself when the start
+            time arrives.
+          </p>
+        </>
+      )}
 
       {problem ? <p className="settings__warning">{problem}</p> : null}
 
@@ -564,6 +649,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
           {creating ? (
             <TodoForm
               key="new"
+              todos={todos}
               submitLabel="Add todo"
               busy={busy}
               onCancel={() => setCreating(false)}
@@ -583,6 +669,9 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
               const pinned = config.widgets.some((widget) => widget.todoId === todo.id);
               const repeat = repeatDays(config, todo.id);
               const canRepeat = todo.startAt !== null;
+              const predecessor = todo.startAfterId
+                ? (todos.find((entry) => entry.id === todo.startAfterId) ?? null)
+                : null;
               return (
                 <li
                   className={todo.isCompleted ? 'todos__item todos__item--done' : 'todos__item'}
@@ -604,7 +693,10 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                     />
                     <span className="todos__title">{todo.title}</span>
                   </label>
-                  <span className="todos__schedule">{scheduleText(todo)}</span>
+                  <span className="todos__schedule">
+                    {scheduleText(todo)}
+                    {predecessor ? ` · after “${predecessor.title}”` : ''}
+                  </span>
                   <div
                     className="todos__repeat"
                     role="group"
@@ -701,6 +793,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                     <TodoForm
                       key={todo.id}
                       initial={todo}
+                      todos={todos}
                       submitLabel="Save changes"
                       busy={busy}
                       onCancel={() => setEditingId(null)}

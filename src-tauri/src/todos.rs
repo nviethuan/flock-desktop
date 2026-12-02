@@ -26,7 +26,7 @@ use chrono::{
 };
 use keyring::Entry;
 use reqwest::{Client, Method};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use tauri::{
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -174,6 +174,9 @@ pub struct Todo {
     pub title: String,
     /// ISO-8601 moment when the todo should begin; `None` means no start time.
     pub start_at: Option<String>,
+    /// Id of the todo this one starts after; the server derives `start_at` from the
+    /// predecessor's deadline, so this is the chain link the panel edits.
+    pub start_after_id: Option<String>,
     /// `none`, `seconds`, `hms` or `at`.
     pub schedule_mode: String,
     pub duration_seconds: Option<i64>,
@@ -190,6 +193,7 @@ impl Default for Todo {
             id: String::new(),
             title: String::new(),
             start_at: None,
+            start_after_id: None,
             schedule_mode: "none".to_string(),
             duration_seconds: None,
             due_at: None,
@@ -209,6 +213,21 @@ pub struct TodoInput {
     pub due_at: Option<String>,
     /// `None`/empty clears the stored start time, which the API accepts as `null`.
     pub start_at: Option<String>,
+    /// The chain link: `None` keeps the stored chain (the field is left out of the request),
+    /// `Some(None)` detaches it (`startAfterId: null`), `Some(Some(id))` starts this todo
+    /// after that one. A double option is needed because an omitted field and an explicit
+    /// `null` mean different things to the API.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub start_after_id: Option<Option<String>>,
+}
+
+/// Distinguishes a missing field from an explicit `null` in a JSON body.
+fn deserialize_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1057,6 +1076,26 @@ fn optional_start_at(raw: Option<&str>) -> Result<Option<DateTime<Utc>>, TodoErr
 fn build_payload(input: &TodoInput) -> Result<Value, TodoError> {
     let title = validate_title(&input.title)?;
     let start = optional_start_at(input.start_at.as_deref())?;
+    // `None` leaves the stored chain alone, `Some(None)` detaches it and `Some(Some(id))`
+    // starts this todo after another one of the same owner.
+    let chain = match &input.start_after_id {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => {
+            let id = raw.trim();
+            if id.is_empty() {
+                Some(None)
+            } else if !valid_todo_id(id) {
+                return Err(TodoError::validation("That chained todo id is not valid."));
+            } else {
+                Some(Some(id.to_string()))
+            }
+        }
+    };
+    // A chained todo takes its start, and in the duration modes its deadline, from the todo
+    // it follows: the server derives them and ignores what the client sends, so they are
+    // left out of the payload entirely. An `at` todo keeps the deadline sent for it.
+    let chained = matches!(chain, Some(Some(_)));
     let mode = input
         .schedule_mode
         .as_deref()
@@ -1081,13 +1120,21 @@ fn build_payload(input: &TodoInput) -> Result<Value, TodoError> {
             if duration > MAX_DURATION_SECONDS {
                 return Err(TodoError::validation("That duration is too long."));
             }
-            let due_at = due_at_value(input.due_at.as_deref())?;
-            json!({
-                "title": title,
-                "scheduleMode": mode,
-                "durationSeconds": duration,
-                "dueAt": due_at,
-            })
+            if chained {
+                json!({
+                    "title": title,
+                    "scheduleMode": mode,
+                    "durationSeconds": duration,
+                })
+            } else {
+                let due_at = due_at_value(input.due_at.as_deref())?;
+                json!({
+                    "title": title,
+                    "scheduleMode": mode,
+                    "durationSeconds": duration,
+                    "dueAt": due_at,
+                })
+            }
         }
         "at" => {
             let due_at = due_at_value(input.due_at.as_deref())?;
@@ -1106,24 +1153,42 @@ fn build_payload(input: &TodoInput) -> Result<Value, TodoError> {
     };
 
     // The server rejects a start later than the deadline; catch it here for a clearer message.
-    if let (Some(start), Some(due)) = (start, payload.get("dueAt").and_then(Value::as_str)) {
-        let due = DateTime::parse_from_rfc3339(due)
-            .map_err(|_| TodoError::validation("The deadline must be an ISO-8601 date and time."))?
-            .with_timezone(&Utc);
-        if start > due {
-            return Err(TodoError::validation(
-                "The start time must not be later than the deadline.",
-            ));
+    // A chained todo has no start of its own to compare.
+    if !chained {
+        if let (Some(start), Some(due)) = (start, payload.get("dueAt").and_then(Value::as_str)) {
+            let due = DateTime::parse_from_rfc3339(due)
+                .map_err(|_| {
+                    TodoError::validation("The deadline must be an ISO-8601 date and time.")
+                })?
+                .with_timezone(&Utc);
+            if start > due {
+                return Err(TodoError::validation(
+                    "The start time must not be later than the deadline.",
+                ));
+            }
         }
     }
     if let Some(object) = payload.as_object_mut() {
-        object.insert(
-            "startAt".to_string(),
-            match start {
-                Some(start) => Value::String(start.to_rfc3339_opts(SecondsFormat::Millis, true)),
-                None => Value::Null,
-            },
-        );
+        if let Some(chain) = chain {
+            object.insert(
+                "startAfterId".to_string(),
+                match chain {
+                    Some(id) => Value::String(id),
+                    None => Value::Null,
+                },
+            );
+        }
+        if !chained {
+            object.insert(
+                "startAt".to_string(),
+                match start {
+                    Some(start) => {
+                        Value::String(start.to_rfc3339_opts(SecondsFormat::Millis, true))
+                    }
+                    None => Value::Null,
+                },
+            );
+        }
     }
     Ok(payload)
 }

@@ -28,6 +28,8 @@ export interface Todo {
   title: string;
   /** ISO-8601 start time; `null` means the todo has no start and needs a manual pin. */
   startAt: string | null;
+  /** Id of the todo this one starts after; the server derives `startAt` from its deadline. */
+  startAfterId: string | null;
   scheduleMode: TodoScheduleMode;
   durationSeconds: number | null;
   dueAt: string | null;
@@ -47,6 +49,12 @@ export interface TodoInput {
   dueAt?: string | null;
   /** ISO-8601 start time; `null` clears it. */
   startAt?: string | null;
+  /**
+   * Id of the todo this one starts after; the server then derives `startAt` (and, in the
+   * duration modes, `dueAt`) from that todo. Omit the field on an update to keep the stored
+   * chain, send `null` to detach, send an id to chain it.
+   */
+  startAfterId?: string | null;
 }
 
 export interface TodoWidgetSettings {
@@ -257,6 +265,32 @@ export async function acknowledgeTodoWidgetAttention(todoId: string): Promise<To
 
 export function describeTodoError(error: unknown): string {
   return toTodosError(error).message;
+}
+
+/** The todo this one starts after, when it is still in the list. */
+export function chainPredecessor(todos: Todo[], todo: Todo): Todo | null {
+  if (!todo.startAfterId) return null;
+  return todos.find((entry) => entry.id === todo.startAfterId) ?? null;
+}
+
+/**
+ * Whether chaining `todoId` after `candidateId` would close a loop: the candidate is the todo
+ * itself or one of its own followers, which the API rejects. The panel hides those choices.
+ */
+export function wouldChainInCycle(
+  todos: Todo[],
+  todoId: string,
+  candidateId: string,
+): boolean {
+  const seen = new Set<string>();
+  let current: string | null = candidateId;
+  while (current) {
+    if (current === todoId) return true;
+    if (seen.has(current)) return false;
+    seen.add(current);
+    current = todos.find((todo) => todo.id === current)?.startAfterId ?? null;
+  }
+  return false;
 }
 
 /** `startAt` in milliseconds, or `null` when the todo has no start time. */

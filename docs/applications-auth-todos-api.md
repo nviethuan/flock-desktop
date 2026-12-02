@@ -174,6 +174,7 @@ Response có dạng:
       "id": "<todo-id>",
       "title": "Review release",
       "startAt": null,
+      "startAfterId": null,
       "scheduleMode": "none",
       "durationSeconds": null,
       "dueAt": null,
@@ -200,6 +201,7 @@ Body:
 | ----------------- | ------------------------ | -------------------------------------------------------------------------- |
 | `title`           | string                   | Bắt buộc, sau trim dài 1–300 ký tự.                                        |
 | `startAt`         | ISO datetime hoặc `null` | Tuỳ chọn; giờ bắt đầu của todo, có thể ở quá khứ, hiện tại hoặc tương lai. |
+| `startAfterId`    | ID todo hoặc `null`      | Tuỳ chọn; nối tiếp sau todo đó — `startAt` lấy bằng hạn của todo ấy.       |
 | `scheduleMode`    | string                   | `none` (mặc định), `seconds`, `hms`, hoặc `at`.                            |
 | `durationSeconds` | integer hoặc `null`      | Tuỳ chọn; khi có phải lớn hơn 0.                                           |
 | `dueAt`           | ISO datetime hoặc `null` | Tuỳ chọn; khi có phải là thời điểm tương lai.                              |
@@ -211,6 +213,8 @@ Quy tắc lịch:
 - `hms`: API **không nhận chuỗi `HH:MM:SS`**; đổi thời lượng thành tổng giây rồi gửi `durationSeconds` dương và `dueAt` tương lai. Giờ có thể vượt 24; phút/giây từ 00 đến 59.
 - `at`: gửi `dueAt` tương lai và không gửi thời lượng.
 - `startAt`: bỏ field hoặc gửi `null` nghĩa là todo không cấu hình giờ bắt đầu. Server chỉ lưu, không tự suy ra `dueAt` (hay field nào khác); quy ước cho client: với `seconds`/`hms`, tính `dueAt = startAt + durationSeconds` khi có `startAt`, và `now + durationSeconds` khi không có. Chế độ `at` lấy hạn từ thời điểm đã chọn, không dùng `startAt` cho hạn. Luôn giữ `startAt <= dueAt`: `POST /api/todos` và `PATCH /api/todos/:id` trả `400` khi body gửi cả hai giá trị và `startAt` muộn hơn `dueAt`. Chỉ chế độ `at` vi phạm được điều này, vì chế độ thời lượng suy `dueAt` từ `startAt`. Client nên validate thêm để người dùng thấy lỗi trước khi gửi request.
+- `startAfterId`: ID một todo **cùng user** mà todo này bắt đầu sau đó. Khi có giá trị, server tự tính `startAt = dueAt` của todo đứng trước và **bỏ qua `startAt` client gửi**; gửi `null` (hoặc bỏ field khi tạo) là không nối tiếp. Nhờ vậy chuỗi `A → B → C` chỉ cần sửa hạn của `A`: `startAt` của `B` rồi `C` tự cập nhật, client không phải gửi lại từng todo. Với `seconds`/`hms`, server giữ nguyên độ dài nên `dueAt` của todo nối sau = `startAt + durationSeconds`; có thể bỏ `dueAt` khi tạo/sửa todo nối tiếp (giá trị gửi lên bị bỏ qua). Chế độ `at` giữ hạn client gửi; chế độ `none` chỉ nhận `startAt` suy ra. Todo đứng trước chưa có hạn thì todo nối sau có `startAt = null` cho tới khi todo trước có hạn. Server trả `400` khi tự nối chính mình, todo đứng trước không tồn tại/không thuộc user, hoặc tạo chuỗi vòng tròn. Xoá một todo sẽ gỡ nối tiếp của các todo nối sau (`startAfterId = null`) và giữ nguyên `startAt` đã tính gần nhất. Hạn suy ra từ chuỗi có thể ở quá khứ (todo trước đã xong); chỉ hạn do client gửi mới phải ở tương lai.
+- Todo `at` nối sau vừa có mốc bắt đầu suy từ todo trước vừa có hạn riêng, nên server luôn giữ `startAt <= dueAt`: nếu hạn của todo trước bị dời tới mức mốc bắt đầu vượt qua hạn riêng của một todo `at` nối sau, `PATCH` trả `400` **trước khi ghi** (nêu tên todo đó và hai mốc) và người dùng phải sửa hạn của todo `at` đó trước. Lan truyền chuỗi (cascade) cũng không bao giờ ghi `startAt` muộn hơn `dueAt`; nhánh vi phạm được giữ nguyên giá trị cũ thay vì ghi dữ liệu không hợp lệ.
 
 Với `seconds`/`hms`, client tính `dueAt` thành thời điểm tuyệt đối theo ISO-8601, thường UTC, dựa trên thời lượng cần lưu. Mốc để cộng thời lượng là `startAt` nếu có, ngược lại là thời điểm gửi request. `dueAt` vẫn phải ở tương lai: nếu `startAt` đã ở quá khứ và thời lượng đã trôi qua, API trả `400` — hãy đổi `startAt`/thời lượng hoặc bỏ `startAt`. API kiểm tra cặp giá trị và hạn trong tương lai; nó không tự suy ra `dueAt` từ chuỗi thời lượng hay từ `startAt`.
 
@@ -237,6 +241,28 @@ Thêm `startAt` để lưu thời điểm todo nên bắt đầu; với chế đ
 }
 ```
 
+Tạo todo nối tiếp sau một todo khác: gửi `startAfterId` và bỏ `startAt` (server lấy hạn của todo đó). Với chế độ thời lượng có thể bỏ luôn `dueAt`:
+
+```json
+{
+  "title": "Publish release",
+  "startAfterId": "<todo-id-đứng-trước>",
+  "scheduleMode": "hms",
+  "durationSeconds": 1800
+}
+```
+
+Chế độ `at` vẫn gửi `dueAt` như bình thường:
+
+```json
+{
+  "title": "Write the release notes",
+  "startAfterId": "<todo-id-đứng-trước>",
+  "scheduleMode": "at",
+  "dueAt": "2026-12-01T11:00:00.000Z"
+}
+```
+
 ### Sửa nội dung/lịch
 
 `PATCH /api/todos/:id` để sửa tiêu đề hoặc lịch cần gửi `title` và các field lịch. Đây là payload cập nhật đầy đủ cho nội dung/lịch (không phải cập nhật một phần chỉ có `title`):
@@ -250,6 +276,8 @@ curl -sS -b "$COOKIE_JAR" \
 ```
 
 Ngoại lệ là `startAt`: nếu body **không gửi** field này thì giờ bắt đầu đang lưu được giữ nguyên; gửi `null` để xoá. Nhờ vậy client cũ (chưa biết `startAt`) không vô tình xoá giờ bắt đầu do client khác cấu hình. Đổi lại, `startAt` bị bỏ qua sẽ không được so với `dueAt`, nên khi đổi hạn hãy gửi kèm `startAt`; nếu không, server không phát hiện được giờ bắt đầu đang lưu đã muộn hơn hạn mới. Các field còn lại (`title`, `scheduleMode`, `durationSeconds`, `dueAt`) vẫn được ghi đúng như body gửi lên — bỏ `dueAt` tương đương gửi `null` — nên hãy gửi đầy đủ.
+
+`startAfterId` cũng theo quy tắc riêng: **bỏ field thì giữ nguyên chuỗi đang lưu** (client cũ không biết field này không làm đứt chuỗi), gửi `null` để bỏ nối tiếp, gửi ID để nối vào todo đó. Đổi `dueAt` của một todo đang có todo khác nối sau sẽ tự dịch `startAt` (và `dueAt` ở chế độ thời lượng) của cả chuỗi phía sau, nên sau khi PATCH thành công hãy tải lại danh sách thay vì PATCH từng todo nối sau. Ngoại lệ: todo `at` nối sau có hạn riêng nên nếu hạn mới làm nó bắt đầu muộn hơn hạn của chính nó, PATCH trả `400` và không đổi gì — sửa hạn của todo đó trước rồi dời lại.
 
 Todo đã quá hạn vẫn sửa được: `PATCH` chỉ yêu cầu `dueAt` ở tương lai khi `dueAt` gửi lên khác hạn đang lưu. Gửi lại nguyên lịch cũ (kể cả hạn đã qua) để đổi `title` hay thành phần khác vẫn thành công; còn đặt hạn mới trong quá khứ vẫn trả `400`. `startAt` chỉ bị so với `dueAt` (không được muộn hơn hạn), không bắt buộc phải ở tương lai.
 
@@ -283,7 +311,7 @@ Response thành công:
 
 ## 5. Mã lỗi thường gặp
 
-- `400`: ID/body không hợp lệ, lịch thiếu field cần thiết, `dueAt` mới hoặc vừa đổi nhưng không ở tương lai, hoặc `startAt` muộn hơn `dueAt` khi gửi cả hai; `delegateUsn` không tồn tại/đang bị vô hiệu hoá khi tạo hoặc cập nhật application.
+- `400`: ID/body không hợp lệ, lịch thiếu field cần thiết, `dueAt` mới hoặc vừa đổi nhưng không ở tương lai, `startAt` muộn hơn `dueAt` khi gửi cả hai, `startAfterId` không hợp lệ/không tồn tại/không thuộc user/tự nối chính mình/tạo chuỗi vòng tròn (kể cả chế độ thời lượng khi todo đứng trước chưa có hạn), hạn mới làm một todo `at` nối sau bắt đầu muộn hơn hạn riêng của nó; `delegateUsn` không tồn tại/đang bị vô hiệu hoá khi tạo hoặc cập nhật application.
 - `401`: session thiếu/hết hạn/không còn hợp lệ (request không dùng application credentials).
 - `403`: thiếu quyền RBAC (`todos:read/create/update/delete`); application chưa gắn `delegateUsn`; user đại diện không còn tồn tại/active; hoặc cố gắn user đại diện khác mình khi thiếu `users:update`/dùng application credential; PATCH/rotate/delete application không thuộc sở hữu khi thiếu `users:update`. Với application, policy phải được cấp trực tiếp cho application.
 - `404`: không tìm thấy todo thuộc user hiện tại (session user hoặc user đại diện của application). ID của todo người khác cũng không cho phép đọc, sửa hoặc xoá.

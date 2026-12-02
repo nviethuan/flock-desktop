@@ -110,6 +110,7 @@ interface Todo {
   id: string;
   title: string;
   startAt: string | null; // ISO-8601 datetime, normally UTC
+  startAfterId: string | null; // id of the todo this one starts after
   scheduleMode: TodoScheduleMode;
   durationSeconds: number | null;
   dueAt: string | null; // ISO-8601 datetime, normally UTC
@@ -123,6 +124,7 @@ The persisted record may contain timestamps and server fields in addition to the
 
 - `title`: required after trimming, 1–300 characters.
 - `startAt`: optional/null ISO datetime (for example `2026-12-01T09:00:00.000Z`) for when the todo should start. It may be in the past, now or the future; `null` or an omitted field means “not configured”. The server only stores it and never derives `dueAt` (or anything else) from it. The timing convention for clients: for `seconds`/`hms`, compute `dueAt` as `startAt + durationSeconds` when `startAt` is set, and as `now + durationSeconds` when it is not; `at` mode takes `dueAt` from the chosen time and does not use `startAt` for the deadline. Keep `startAt <= dueAt`: `POST /api/todos` and `PATCH /api/todos/:id` return `400` when the body supplies both values and `startAt` is later than `dueAt`. Only `at` mode can violate this, since duration modes derive `dueAt` from `startAt`. Validate it in the UI too so the user sees the problem before a request is sent.
+- `startAfterId`: optional/null ID of another todo **of the same owner** that this todo starts after (one todo per link). When it is set, the server derives `startAt` from that todo's `dueAt` and **ignores any `startAt` you send**; send `null` (or omit the field on create) for no chain. This is what makes a chain (`A → B → C`) survive a deadline edit: change `A.dueAt` and `B.startAt`, then `C.startAt`, are recomputed by the server — do not recompute or resend the followers yourself. In `seconds`/`hms` modes the server also keeps each follower's length, so its `dueAt` becomes `startAt + durationSeconds` and you may omit `dueAt` when creating/updating a chained todo (a sent value is ignored). In `at` mode the deadline stays whatever you send; in `none` mode only the derived start is stored. If the referenced todo has no deadline yet, the follower's `startAt` stays `null` until it gets one. The server returns `400` for a self-reference, a missing/foreign todo, or a link that would create a cycle. Deleting a todo detaches its followers (`startAfterId` becomes `null`) and leaves their last computed `startAt`. A chained deadline that resolves into the past is accepted (the earlier todo already ended); only a deadline the client supplies must be in the future. An `at`-mode follower has both a derived `startAt` and its own deadline, and the server always keeps `startAt <= dueAt`: if moving an earlier todo's deadline would make an `at` follower start after its own deadline, `PATCH` returns `400` **before writing anything**, naming that todo and the two timestamps, and nothing in the chain changes. Fix that follower's deadline first, then move the earlier todo again. The chain propagation itself never writes a `startAt` later than `dueAt`; a violating branch keeps its previous values instead of storing invalid data.
 - `scheduleMode`: optional on create (defaults to `none`); values are `none`, `seconds`, `hms`, or `at`.
 - `durationSeconds`: optional/null or a positive integer.
 - `dueAt`: optional/null ISO datetime. A supplied date must be in the future when the deadline is new or changed; a PATCH that keeps the stored `dueAt` (for example an already overdue todo) is still accepted, so editing the content of an overdue todo works.
@@ -193,6 +195,28 @@ Add `startAt` to record when the todo should begin. For duration modes the deadl
 
 Omitting `startAt`, or sending `null`, creates a todo with no configured start time and duration modes count from the moment of the request.
 
+To create a todo that starts when an earlier one ends, send that todo's ID as `startAfterId` and leave `startAt` out (the server derives it from `startAfterId`'s `dueAt`). In a duration mode you can also omit `dueAt`: the server computes it from the parent's deadline plus `durationSeconds`.
+
+```json
+{
+  "title": "Publish release",
+  "startAfterId": "0123456789abcdef01234567",
+  "scheduleMode": "hms",
+  "durationSeconds": 1800
+}
+```
+
+```json
+{
+  "title": "Write the release notes",
+  "scheduleMode": "at",
+  "startAfterId": "0123456789abcdef01234567",
+  "dueAt": "2026-12-01T11:00:00.000Z"
+}
+```
+
+An unknown, foreign or cyclic `startAfterId` returns `400`; show the message and keep the form open.
+
 The server derives `userId` from the authenticated user session, or from the Application's explicit `delegateUsn` when Application credentials are used.
 
 ### Update content/schedule
@@ -209,6 +233,8 @@ Content-Type: application/json
 Include the relevant `durationSeconds` and `dueAt` fields for timed modes. Do not include `userId`.
 
 `startAt` is the one exception to the full-payload rule: **if the PATCH body omits it, the stored start time is left unchanged**; send `null` to clear it. A client that predates the field (or never edits the start time) therefore cannot wipe a start time configured elsewhere. The other content/schedule fields (`title`, `scheduleMode`, `durationSeconds`, `dueAt`) are still written exactly as sent, so send them in full. Because an omitted `startAt` is not compared with `dueAt`, include `startAt` whenever you change the deadline — otherwise the server cannot reject a stored start time that is later than the new `dueAt`.
+
+`startAfterId` follows the same rule: **omitting it keeps the stored chain** (so a client that predates the field cannot break an existing chain), `null` detaches the todo from its chain, and an ID links it to that todo. Changing `dueAt` on a todo that others follow automatically shifts their `startAt` (and, in duration modes, their `dueAt`), so after a successful PATCH reload the list instead of patching followers one by one. Exception: an `at`-mode follower keeps the deadline you sent, so a new deadline that would make it start after that deadline returns `400` (mentioning the follower and the two timestamps) and applies no change — edit that follower's deadline first. `startAfterId` does not force a todo to be complete first; completion state and chaining are independent.
 
 An overdue todo stays editable: `PATCH` requires `dueAt` to be in the future only when the submitted `dueAt` differs from the stored one, and `startAt` is only checked against `dueAt` (it may be in the past, or already elapsed). Resending the stored schedule while changing the title therefore succeeds; sending a _new_ deadline in the past still returns `400`.
 
@@ -241,7 +267,7 @@ The server filters update/delete by both the requested todo ID and the current u
 
 ## 6. Error handling
 
-- `400`: malformed ID/body, invalid schedule values, a new/changed deadline that is not in the future, or a `startAt` later than `dueAt` when both are supplied. Show a useful validation message and preserve the user's form values.
+- `400`: malformed ID/body, invalid schedule values, a new/changed deadline that is not in the future, a `startAt` later than `dueAt` when both are supplied, or a `startAfterId` that is invalid, points to a missing/foreign todo, is the todo itself, or would create a cycle (including a duration mode whose predecessor has no deadline yet), or a new deadline that would make an `at`-mode follower start after its own deadline. Show a useful validation message and preserve the user's form values.
 - `401`: no session or an invalid/revoked session (when no Application credential is supplied). Clear the session only when it is actually invalid/revoked; network/temporary service failures are not logout.
 - `403`: the Application has no `delegateUsn`, the delegated user is missing/inactive, the caller lacks the relevant `todos:<action>` permission, or an attempt was made to bind another user's delegation without `users:update`/with Application credentials; an Application PATCH/rotate/delete was attempted by a non-owner without `users:update`. Explain which condition applies where possible; do not loop/retry.
 - `404`: todo not found for this user. This also protects against access to another user's todo.
@@ -270,7 +296,7 @@ Before considering the Flock integration complete, verify all of the following i
 3. Restart behavior uses the OS secure credential store for the refresh cookie; logout revokes remotely and clears local secrets.
 4. The correct user sees only their own todos; no request includes `userId`. With Application delegation, changing `delegateUsn` changes the visible todo set on the next request.
 5. List/create/edit/complete/reopen/delete map to the methods, payloads and RBAC permissions in this document.
-6. Both `none` and all supported timing modes work; `hms` is converted to integer seconds and absolute ISO `dueAt`.
+6. Both `none` and all supported timing modes work; `hms` is converted to integer seconds and absolute ISO `dueAt`. Chained todos (`startAfterId`) show the start derived from the previous todo's deadline, and editing the previous todo's deadline moves the rest of the chain after a reload. An `at`-mode follower keeps its own deadline: moving the previous todo past it returns `400` with the follower named, and no chain data is written.
 7. Signed-out, forbidden (including missing/inactive delegated user), invalid-input, not-found, offline and temporary `503` states are handled without breaking clock settings.
 8. No Application key/secret is embedded in Flock. Delegated Application credentials are used only by a trusted backend that stores them securely; a direct desktop client uses the user session flow.
 9. Run the project's existing TypeScript/Vite build and the relevant Rust/Tauri build/checks after changes. Manually verify login, refresh, logout, and the Todo CRUD flow against a non-production API/user; do not use production data for test mutations.
