@@ -93,8 +93,19 @@ const KEYRING_SERVICE: &str = "com.flock.clock.todos";
 const KEYRING_KEY: &str = "api-key";
 const KEYRING_SECRET: &str = "api-secret";
 
-const WIDGET_WIDTH: f64 = 360.0;
-const WIDGET_HEIGHT: f64 = 172.0;
+/// The widget card in CSS pixels: the size the design gives it, whatever the scale.
+const WIDGET_CARD_WIDTH: f64 = 344.0;
+const WIDGET_CARD_HEIGHT: f64 = 156.0;
+/// Breathing room between the card and the window edge.
+const WIDGET_CARD_INSET: f64 = 8.0;
+/// Animation headroom on top of that inset. The arrival animation pushes the widget past its
+/// resting box (rubberBand peaks at a 1.25 scale, jello skews by 12.5°), and a webview clips
+/// at the window edge, so without it the effect is cut off and only a faint squash is left.
+const WIDGET_ANIMATION_MARGIN: f64 = 44.0;
+/// Transparent room the window keeps on every side — and the value `.todo-widget` pads with.
+/// The window carries it in its URL (`?halo=`), so the window size and the card's padding are
+/// the same number and cannot drift apart.
+const WIDGET_HALO: f64 = WIDGET_CARD_INSET + WIDGET_ANIMATION_MARGIN;
 const WIDGET_BOUNDS_PERSIST_INTERVAL: Duration = Duration::from_millis(900);
 /// Cascade step for widgets without a saved slot, and how far the cascade is tried.
 const WIDGET_CASCADE_STEP: i32 = 26;
@@ -107,7 +118,8 @@ const MAX_DURATION_SECONDS: i64 = 31_536_000;
 const DEFAULT_WIDGET_COLOR: &str = "#f3f7ff";
 /// Animation played when a widget opens at its `startAt`; `none` disables it.
 const DEFAULT_WIDGET_ATTENTION: &str = "rubberBand";
-/// The widget is drawn at `WIDGET_WIDTH × WIDGET_HEIGHT` CSS pixels times this factor.
+/// The widget card is drawn at `WIDGET_CARD_WIDTH × WIDGET_CARD_HEIGHT` CSS pixels times
+/// this factor.
 const WIDGET_SCALE_MIN: f64 = 0.6;
 const WIDGET_SCALE_MAX: f64 = 2.0;
 const DEFAULT_WIDGET_SCALE: f64 = 1.0;
@@ -242,7 +254,8 @@ pub struct TodoWidgetSettings {
     pub attention: String,
     /// True from an automatic opening until the user first hovers the widget.
     pub attention_pending: bool,
-    /// Physical screen position; `None` centres the widget on first pin.
+    /// Physical screen position of the card the user sees — not of the transparent window
+    /// around it, whose halo follows the scale. `None` centres the widget on first pin.
     pub x: Option<i32>,
     pub y: Option<i32>,
     /// `#rrggbb` for the countdown and its glow.
@@ -327,6 +340,9 @@ pub struct TodoConfig {
     pub repeats: Vec<TodoRepeat>,
     /// Widgets of repeating todos the user removed, for that occurrence only.
     pub repeat_dismissed: Vec<RepeatDismissal>,
+    /// `true` once the saved widget spots are the card's corner instead of the window origin.
+    /// Stores written before the animation halo lack it and are shifted once on load.
+    pub card_origins: bool,
 }
 
 impl Default for TodoConfig {
@@ -341,7 +357,16 @@ impl Default for TodoConfig {
             auto_dismissed: Vec::new(),
             repeats: Vec::new(),
             repeat_dismissed: Vec::new(),
+            card_origins: false,
         }
+    }
+}
+
+/// A config that never held saved bounds: it is already in the card-origin world.
+fn fresh_config() -> TodoConfig {
+    TodoConfig {
+        card_origins: true,
+        ..TodoConfig::default()
     }
 }
 
@@ -551,20 +576,85 @@ impl TodosState {
 pub fn load(app: &AppHandle) -> TodoConfig {
     let Ok(store) = app.store(CONFIG_FILE) else {
         eprintln!("flock: could not open the todos config, using defaults");
-        return TodoConfig::default();
+        return fresh_config();
     };
     let Some(value) = store.get(CONFIG_KEY) else {
-        return TodoConfig::default();
+        return fresh_config();
     };
     let mut config: TodoConfig = match serde_json::from_value(value) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("flock: ignoring unreadable todos config: {error}");
-            TodoConfig::default()
+            fresh_config()
         }
     };
     normalize(&mut config);
+    if !config.card_origins {
+        let moved = migrate_card_origins(app, &mut config);
+        if moved > 0 {
+            eprintln!("flock: moved {moved} saved widget spots to the card's corner");
+        }
+        // Save the shifted spots and the marker together: a second pass would move them again.
+        persist(app, &config);
+    }
     config
+}
+
+/// The pixel ratio of the screen a saved spot is on, falling back to the primary screen for a
+/// spot no monitor claims.
+fn spot_ratio(app: &AppHandle, x: i32, y: i32) -> f64 {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .find(|monitor| {
+            let origin = monitor.position();
+            let size = monitor.size();
+            x >= origin.x
+                && y >= origin.y
+                && x < origin.x + size.width as i32
+                && y < origin.y + size.height as i32
+        })
+        .map(|monitor| monitor.scale_factor())
+        .or_else(|| {
+            app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| monitor.scale_factor())
+        })
+        .unwrap_or(1.0)
+}
+
+/// Stores written before the widget window carried an animation halo saved the window origin,
+/// which then sat `WIDGET_CARD_INSET` of the card's corner at the widget's scale. Move every
+/// saved spot by that inset once, so the widgets do not jump on the first launch after the
+/// halo landed. Returns how many spots had to move.
+fn migrate_card_origins(app: &AppHandle, config: &mut TodoConfig) -> usize {
+    let mut moved = 0;
+    for widget in &mut config.widgets {
+        if migrate_spot(app, widget) {
+            moved += 1;
+        }
+    }
+    // The spot a widget opened later starts from, kept in step with its own screen.
+    if let Some(last) = &mut config.last_widget {
+        migrate_spot(app, last);
+    }
+    config.card_origins = true;
+    moved
+}
+
+/// Moves one saved spot from the window's corner to the card's, using the ratio of the screen
+/// that spot is on. `false` when the widget never saved a spot.
+fn migrate_spot(app: &AppHandle, widget: &mut TodoWidgetSettings) -> bool {
+    let (Some(x), Some(y)) = (widget.x, widget.y) else {
+        return false;
+    };
+    let ratio = spot_ratio(app, x, y);
+    let offset = (WIDGET_CARD_INSET * widget.scale * ratio).round() as i32;
+    widget.x = Some(x + offset);
+    widget.y = Some(y + offset);
+    true
 }
 
 fn normalize(config: &mut TodoConfig) {
@@ -647,6 +737,26 @@ fn normalize_widget(widget: &mut TodoWidgetSettings) {
 
 fn is_hex_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Writes one style choice into a widget record. The same fields are the shared look of the
+/// widgets on the desktop and the default a widget opened later starts from.
+fn apply_widget_patch(widget: &mut TodoWidgetSettings, patch: &TodoWidgetPatch) {
+    if let Some(color) = &patch.color {
+        widget.color = color.trim().to_ascii_lowercase();
+    }
+    if let Some(neon) = patch.neon {
+        widget.neon = neon;
+    }
+    if let Some(backdrop) = patch.backdrop {
+        widget.backdrop = backdrop;
+    }
+    if let Some(scale) = patch.scale {
+        widget.scale = scale.clamp(WIDGET_SCALE_MIN, WIDGET_SCALE_MAX);
+    }
+    if let Some(attention) = &patch.attention {
+        widget.attention = attention.clone();
+    }
 }
 
 pub fn persist(app: &AppHandle, config: &TodoConfig) {
@@ -1831,9 +1941,6 @@ pub fn todo_widget_style(
     patch: TodoWidgetPatch,
 ) -> Result<TodosSnapshot, TodoError> {
     let state = app.state::<TodosState>();
-    if state.config().widgets.is_empty() {
-        return Err(TodoError::not_found("No todo widget is open."));
-    }
     if let Some(color) = &patch.color {
         let color = color.trim().to_ascii_lowercase();
         if !is_hex_color(&color) {
@@ -1845,38 +1952,37 @@ pub fn todo_widget_style(
             return Err(TodoError::validation("That is not a known widget animation."));
         }
     }
-    // The look is shared: one change repaints every widget on the desktop.
+    // The look is shared: one change repaints every widget on the desktop, and is kept as
+    // the default for widgets opened later, so the controls work with none open.
     state.edit_config(|config| {
         for widget in &mut config.widgets {
-            if let Some(color) = &patch.color {
-                widget.color = color.trim().to_ascii_lowercase();
-            }
-            if let Some(neon) = patch.neon {
-                widget.neon = neon;
-            }
-            if let Some(backdrop) = patch.backdrop {
-                widget.backdrop = backdrop;
-            }
-            if let Some(scale) = patch.scale {
-                widget.scale = scale;
-            }
-            if let Some(attention) = &patch.attention {
-                widget.attention = attention.clone();
-            }
+            apply_widget_patch(widget, &patch);
         }
+        let defaults = config
+            .last_widget
+            .get_or_insert_with(TodoWidgetSettings::default);
+        apply_widget_patch(defaults, &patch);
     });
-    persist(&app, &state.config());
-    if patch.scale.is_some() {
-        // Each window follows the scale; the webview zooms its content to match.
+    if let Some(scale) = patch
+        .scale
+        .map(|value| value.clamp(WIDGET_SCALE_MIN, WIDGET_SCALE_MAX))
+    {
+        // Each window follows the scale; the webview zooms its content to match. Move it to the
+        // origin the new halo implies, then resize: every move the window reports is then
+        // measured against the halo it already has, so the card stays on its saved spot and the
+        // recorder writes that spot, not a half-resized one.
         for widget in state.config().widgets {
-            if let Some(window) = app.get_webview_window(&widget_label(&widget.todo_id)) {
-                let _ = window.set_size(tauri::LogicalSize::new(
-                    WIDGET_WIDTH * widget.scale,
-                    WIDGET_HEIGHT * widget.scale,
-                ));
+            let Some(window) = app.get_webview_window(&widget_label(&widget.todo_id)) else {
+                continue;
+            };
+            if let Some(spot) = widget.x.zip(widget.y) {
+                place_card(&window, spot, card_ratio(&window, spot.0, spot.1), scale);
             }
+            let (width, height) = widget_window_size(scale);
+            let _ = window.set_size(tauri::LogicalSize::new(width, height));
         }
     }
+    persist(&app, &state.config());
     broadcast(&app);
     Ok(state.snapshot())
 }
@@ -1975,19 +2081,75 @@ pub fn restore_widgets(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The window box for a widget: the card's resting size plus the animation halo on both
+/// sides, times the user's scale. The card itself keeps the size it always had.
+fn widget_window_size(scale: f64) -> (f64, f64) {
+    (
+        (WIDGET_CARD_WIDTH + 2.0 * WIDGET_HALO) * scale,
+        (WIDGET_CARD_HEIGHT + 2.0 * WIDGET_HALO) * scale,
+    )
+}
+
+/// How far the card sits inside its window, in physical pixels: the halo in CSS pixels times
+/// the widget's zoom and the screen's pixel ratio.
+fn card_offset(ratio: f64, scale: f64) -> i32 {
+    (WIDGET_HALO * scale * ratio).round() as i32
+}
+
+/// The pixel ratio of the screen at a physical point. A window reports 1.0 until it has been
+/// shown on a Retina screen, which is exactly when a widget is being placed, so the monitor
+/// is asked first.
+fn card_ratio(window: &WebviewWindow, x: i32, y: i32) -> f64 {
+    window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .find(|monitor| {
+            let origin = monitor.position();
+            let size = monitor.size();
+            x >= origin.x
+                && y >= origin.y
+                && x < origin.x + size.width as i32
+                && y < origin.y + size.height as i32
+        })
+        .map(|monitor| monitor.scale_factor())
+        .or_else(|| window.scale_factor().ok())
+        .or_else(|| {
+            window
+                .app_handle()
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| monitor.scale_factor())
+        })
+        .unwrap_or(1.0)
+}
+
+/// Puts the window around the card's corner `point` (physical pixels). The position goes in as
+/// points, so a window that still reports 1.0 cannot scale the placement a second time.
+fn place_card(window: &WebviewWindow, point: (i32, i32), ratio: f64, scale: f64) {
+    let offset = card_offset(ratio, scale);
+    let _ = window.set_position(tauri::LogicalPosition::new(
+        (point.0 - offset) as f64 / ratio,
+        (point.1 - offset) as f64 / ratio,
+    ));
+}
+
 fn create_widget_window(
     app: &AppHandle,
     widget: &TodoWidgetSettings,
 ) -> tauri::Result<WebviewWindow> {
     let settings = app.state::<SettingsState>().snapshot();
+    let (width, height) = widget_window_size(widget.scale);
     let mut builder =
         WebviewWindowBuilder::new(
             app,
             widget_label(&widget.todo_id),
-            WebviewUrl::App("index.html".into()),
+            // The halo rides in the URL: Rust owns the number, and the card pads by it.
+            WebviewUrl::App(format!("index.html?halo={WIDGET_HALO}").into()),
         )
             .title("Flock Todo")
-            .inner_size(WIDGET_WIDTH * widget.scale, WIDGET_HEIGHT * widget.scale)
+            .inner_size(width, height)
             .resizable(false)
             .decorations(false)
             .transparent(true)
@@ -2026,19 +2188,34 @@ fn create_widget_window(
     Ok(window)
 }
 
-/// Physical rectangles of the todo widgets that are already on the desktop.
+/// Physical card rectangles of the todo widgets already on the desktop. The cards, not the
+/// windows: the transparent halo around each one is not something the user placed.
 fn widget_rects(window: &WebviewWindow) -> Vec<(i32, i32, u32, u32)> {
-    window
-        .app_handle()
-        .webview_windows()
+    let app = window.app_handle();
+    let config = app.state::<TodosState>().config();
+    app.webview_windows()
         .into_iter()
         .filter(|(label, _)| {
             label.starts_with(TODO_WIDGET_PREFIX) && label != window.label()
         })
         .filter_map(|(_, other)| {
+            let todo_id = other.label().strip_prefix(TODO_WIDGET_PREFIX)?;
+            let scale = config
+                .widgets
+                .iter()
+                .find(|widget| widget.todo_id == todo_id)
+                .map(|widget| widget.scale)
+                .unwrap_or(DEFAULT_WIDGET_SCALE);
             let position = other.outer_position().ok()?;
             let size = other.outer_size().ok()?;
-            Some((position.x, position.y, size.width, size.height))
+            let offset = card_offset(card_ratio(&other, position.x, position.y), scale);
+            let shrink = 2 * offset as u32;
+            Some((
+                position.x + offset,
+                position.y + offset,
+                size.width.saturating_sub(shrink),
+                size.height.saturating_sub(shrink),
+            ))
         })
         .collect()
 }
@@ -2124,35 +2301,46 @@ fn find_widget_slot(
 }
 
 fn place_widget(window: &WebviewWindow, widget: &TodoWidgetSettings) {
-    let Ok(size) = window.outer_size() else {
-        if let (Some(x), Some(y)) = (widget.x, widget.y) {
-            if win::is_on_screen(window, x, y) {
-                let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-                return;
-            }
-        }
-        let _ = window.center();
-        return;
-    };
+    // Everything here is in card space — the saved spot, the size, the monitor and the other
+    // widgets' cards. Only `place_card` drops the halo to position the window around it.
     let Some(base) = widget.x.zip(widget.y) else {
         // First widget: there is no saved spot to cascade from.
         let _ = window.center();
         return;
     };
+    let ratio = card_ratio(window, base.0, base.1);
+    let offset = card_offset(ratio, widget.scale);
+    let Ok(size) = window.outer_size() else {
+        if win::is_on_screen(window, base.0 - offset, base.1 - offset) {
+            place_card(window, base, ratio, widget.scale);
+        } else {
+            let _ = window.center();
+        }
+        return;
+    };
+    let shrink = 2 * offset as u32;
+    let card = (
+        size.width.saturating_sub(shrink),
+        size.height.saturating_sub(shrink),
+    );
     let Some(bounds) = monitor_bounds(window, base.0, base.1) else {
-        let _ = window.set_position(tauri::PhysicalPosition::new(base.0, base.1));
+        place_card(window, base, ratio, widget.scale);
         return;
     };
     let taken = widget_rects(window);
-    match find_widget_slot(base, (size.width, size.height), bounds, &taken) {
-        Some((x, y)) => {
-            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-        }
+    match find_widget_slot(base, card, bounds, &taken) {
+        Some(point) => place_card(window, point, ratio, widget.scale),
         None => {
-            // Every slot is taken: at least keep the window fully on that monitor.
-            let x = base.0.clamp(bounds.0, bounds.0 + bounds.2 - size.width as i32);
-            let y = base.1.clamp(bounds.1, bounds.1 + bounds.3 - size.height as i32);
-            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            // Every slot is taken: at least keep the card fully on that monitor.
+            place_card(
+                window,
+                (
+                    base.0.clamp(bounds.0, bounds.0 + bounds.2 - card.0 as i32),
+                    base.1.clamp(bounds.1, bounds.1 + bounds.3 - card.1 as i32),
+                ),
+                ratio,
+                widget.scale,
+            );
         }
     }
 }
@@ -2187,7 +2375,10 @@ fn record_widget_bounds(window: &WebviewWindow) {
     else {
         return;
     };
-    if widget.x == Some(position.x) && widget.y == Some(position.y) {
+    // Save the card's corner, not the window's: the halo around it changes with the scale.
+    let offset = card_offset(card_ratio(window, position.x, position.y), widget.scale);
+    let (x, y) = (position.x + offset, position.y + offset);
+    if widget.x == Some(x) && widget.y == Some(y) {
         return;
     }
     state.edit_config(|config| {
@@ -2196,8 +2387,8 @@ fn record_widget_bounds(window: &WebviewWindow) {
             .iter_mut()
             .find(|widget| widget.todo_id == todo_id)
         {
-            widget.x = Some(position.x);
-            widget.y = Some(position.y);
+            widget.x = Some(x);
+            widget.y = Some(y);
         }
     });
     if state.should_persist() {

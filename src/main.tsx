@@ -17,6 +17,12 @@ function currentLabel(): string {
 }
 
 const label = currentLabel();
+// A todo widget window carries its animation halo in the URL. Rust owns that number (it is
+// what the window is sized with), so the card pads by exactly the same value.
+const widgetHalo = Number(new URLSearchParams(window.location.search).get('halo'));
+if (Number.isFinite(widgetHalo) && widgetHalo > 0) {
+  document.documentElement.style.setProperty('--widget-halo', `${widgetHalo}px`);
+}
 if (label === 'settings') {
   document.body.classList.add('window--settings');
 }

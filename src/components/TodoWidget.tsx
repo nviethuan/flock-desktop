@@ -13,6 +13,7 @@ import { fontStack } from '../lib/fonts';
 import {
   acknowledgeTodoWidgetAttention,
   formatRemaining,
+  nextOccurrenceMs,
   refreshTodos,
   remainingMs,
   repeatDays,
@@ -22,17 +23,21 @@ import {
 } from '../lib/todos';
 import type { Todo } from '../lib/todos';
 
-function dueLabel(todo: Todo): string {
-  if (!todo.dueAt) return 'No deadline set';
-  const due = Date.parse(todo.dueAt);
-  if (!Number.isFinite(due)) return 'No deadline set';
-  return new Date(due).toLocaleString(undefined, {
+function momentLabel(at: number): string {
+  return new Date(at).toLocaleString(undefined, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function dueLabel(todo: Todo): string {
+  if (!todo.dueAt) return 'No deadline set';
+  const due = Date.parse(todo.dueAt);
+  if (!Number.isFinite(due)) return 'No deadline set';
+  return momentLabel(due);
 }
 
 /** Window label `todo-<id>` names the todo this window shows. */
@@ -204,22 +209,32 @@ export default function TodoWidget() {
   // A loop's tick only finishes the occurrence on screen (Rust reopens the widget on the next
   // selected day), so a loop counts down again instead of staying DONE.
   const done = todo.isCompleted && days.length === 0;
-  const overdue = !done && remaining !== null && remaining < 0;
-  const progress = done ? null : todoProgress(shown, now);
+  // An `at` loop has no duration to run down: its deadline *is* the moment it fires, so it
+  // opened on "+00:00:00 · Overdue" and stayed there, which read as a bug. With nothing left
+  // to count down, it counts down to the next occurrence instead. A loop with a duration (or
+  // a todo that runs once) keeps counting up past its deadline, where that is the point.
+  const next =
+    days.length > 0 && !todo.durationSeconds ? nextOccurrenceMs(shown, days, now) : null;
+  const overdue = !done && next === null && remaining !== null && remaining < 0;
+  const progress = done || next !== null ? null : todoProgress(shown, now);
 
   const countdown = done
     ? 'DONE'
-    : remaining === null
-      ? '—'
-      : overdue
-        ? `+${formatRemaining(remaining)}`
-        : formatRemaining(remaining);
+    : next !== null
+      ? formatRemaining(next - now)
+      : remaining === null
+        ? '—'
+        : overdue
+          ? `+${formatRemaining(remaining)}`
+          : formatRemaining(remaining);
 
   const footer = done
     ? `Completed · ${dueLabel(shown)}`
-    : overdue
-      ? `Was due ${dueLabel(shown)}`
-      : dueLabel(shown);
+    : next !== null
+      ? `Next ${momentLabel(next)}`
+      : overdue
+        ? `Was due ${dueLabel(shown)}`
+        : dueLabel(shown);
 
   return (
     <div

@@ -166,7 +166,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font-size: 12px;
 }
 
@@ -174,7 +174,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -196,7 +196,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font-size: 12px;
 }
 
@@ -209,17 +209,17 @@ body {
 .countdown__preview {
   flex: none;
   padding: 8px 12px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background: #1a2029;
-  color: #dbe4f2;
+  background: var(--panel-sunken);
+  color: var(--panel-value);
   font: inherit;
   cursor: pointer;
 }
 
 .countdown__preview:hover {
-  border-color: #4d7fd4;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  color: var(--panel-text-strong);
 }
 
 .countdown__actions {
@@ -229,21 +229,21 @@ body {
 
 .countdown__actions button {
   padding: 6px 12px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background: #1a2029;
-  color: #dbe4f2;
+  background: var(--panel-sunken);
+  color: var(--panel-value);
   font: inherit;
   cursor: pointer;
 }
 
 .countdown__actions button:hover:not(:disabled) {
-  border-color: #4d7fd4;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  color: var(--panel-text-strong);
 }
 
 .countdown__actions button:disabled {
-  color: #5a6575;
+  color: var(--panel-disabled);
   cursor: not-allowed;
 }
 
@@ -253,9 +253,74 @@ body {
 
 
 body.window--settings {
+  /* The panel palette. Every panel rule reads these tokens, so a rule added later inherits
+     the theme instead of staying dark. The light block at the end of this file overrides
+     these declarations only — never a rule. */
+  --panel-bg: #12161d;
+  --panel-sidebar-bg: #0e1319;
+  --panel-line: #1e2631;
+  --panel-line-soft: #1b232d;
+  --panel-surface: #161c24;
+  --panel-control-bg: #161c24;
+  --panel-item-bg: #161c24;
+  --panel-hover-bg: #161c24;
+  --panel-item-hover-bg: #161c24;
+  --panel-sunken: #1a2029;
+  --panel-input-bg: #0d1117;
+  --panel-stage-bg: #0d1117;
+  --panel-raised: #2c3746;
+  --panel-raised-hover: #37445a;
+  --panel-pressed-bg: #2c3746;
+  --panel-pressed-border: #2c3746;
+  --panel-pressed-shadow: none;
+  --panel-current-bg: #1b2431;
+  --panel-item-current-bg: #1b2431;
+  --panel-selected-bg: #1b2431;
+  --panel-chip-on-bg: #21314a;
+  --panel-widget-bg: #141a22;
+  --panel-card-border: #232c39;
+  --panel-border: #2a3442;
+  --panel-border-hover: #3d4c60;
+  --panel-dash-border: #3a475a;
+  --panel-form-border: #2f3b4c;
+  --panel-swatch-border: rgb(255 255 255 / 16%);
+  --panel-swatch-ring: 0 0 0 2px #12161d, 0 0 0 4px #f4f8ff;
+  --panel-text-strong: #f4f8ff;
+  --panel-text: #e8eef8;
+  --panel-text-2: #cfdaea;
+  --panel-text-3: #b6c3d6;
+  --panel-value: #dbe4f2;
+  --panel-title: #eef4ff;
+  --panel-dim: #8b99b0;
+  --panel-subtle: #93a1b8;
+  --panel-label: #6f7d93;
+  --panel-heading: #8e9db6;
+  --panel-icon: #7e8ca1;
+  --panel-detail: #7e8ca1;
+  --panel-current-detail: #94a3ba;
+  --panel-chip-text: #c1cee0;
+  --panel-chip-on-text: #f4f8ff;
+  --panel-quiet: #b9c6d9;
+  --panel-repeat-text: #9aa8bd;
+  --panel-faint: #4a5666;
+  --panel-disabled: #5a6575;
+  --panel-done: #7d8ca1;
+  --panel-remove: #63718a;
+  --panel-link: #6f86a8;
+  --panel-stage-text: #f7faff;
+  --panel-accent: #4d7fd4;
+  --panel-accent-icon: #8fb3ee;
+  --panel-quit: #c9a1a6;
+  --panel-quit-bg: #2a2129;
+  --panel-quit-hover: #f4d8dc;
+  --panel-warning: #e0a87a;
+  --panel-invalid-border: #d46d5f;
+  --panel-danger-hover-border: #6d3d3d;
+  --panel-danger-text: #ffb4a8;
   overflow: hidden;
-  background: #12161d;
-  color: #e8eef8;
+  background: var(--panel-bg);
+  color: var(--panel-text);
+  /* The panel follows the OS appearance; the light overrides live at the end of this file. */
   color-scheme: dark;
   font-size: 13px;
 }
@@ -274,8 +339,8 @@ body.window--settings {
   gap: 12px;
   min-height: 0;
   padding: 16px 12px 12px;
-  border-right: 1px solid #1e2631;
-  background: #0e1319;
+  border-right: 1px solid var(--panel-line);
+  background: var(--panel-sidebar-bg);
 }
 
 .sidebar__brand {
@@ -286,14 +351,14 @@ body.window--settings {
 }
 
 .sidebar__brandName {
-  color: #f4f8ff;
+  color: var(--panel-text-strong);
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
 
 .sidebar__brandHint {
-  color: #6f7d93;
+  color: var(--panel-label);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.1em;
@@ -318,7 +383,7 @@ body.window--settings {
 
 .sidebar__label {
   margin: 0 0 0 6px;
-  color: #6f7d93;
+  color: var(--panel-label);
   font-size: 10px;
   font-weight: 650;
   letter-spacing: 0.08em;
@@ -329,22 +394,22 @@ body.window--settings {
   align-self: flex-start;
   margin-left: 6px;
   padding: 4px 9px;
-  border: 1px dashed #3a475a;
+  border: 1px dashed var(--panel-dash-border);
   border-radius: 999px;
   background: transparent;
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font: inherit;
   font-size: 10.5px;
   cursor: pointer;
 }
 
 .sidebar__add:hover:not(:disabled) {
-  border-color: #4d7fd4;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  color: var(--panel-text-strong);
 }
 
 .sidebar__add:disabled {
-  color: #4a5666;
+  color: var(--panel-faint);
   cursor: not-allowed;
 }
 
@@ -363,7 +428,7 @@ body.window--settings {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #b6c3d6;
+  color: var(--panel-text-3);
   font: inherit;
   font-size: 12px;
   font-weight: 550;
@@ -373,22 +438,22 @@ body.window--settings {
 
 .sidebar__navItem svg {
   flex: none;
-  color: #7e8ca1;
+  color: var(--panel-icon);
 }
 
 .sidebar__navItem:hover {
-  background: #161c24;
-  color: #e8eef8;
+  background: var(--panel-hover-bg);
+  color: var(--panel-text);
 }
 
 .sidebar__navItem[aria-current='page'] {
-  background: #1b2431;
-  color: #f4f8ff;
-  box-shadow: inset 2px 0 0 #4d7fd4;
+  background: var(--panel-current-bg);
+  color: var(--panel-text-strong);
+  box-shadow: inset 2px 0 0 var(--panel-accent);
 }
 
 .sidebar__navItem[aria-current='page'] svg {
-  color: #8fb3ee;
+  color: var(--panel-accent-icon);
 }
 
 .sidebar__footer {
@@ -397,7 +462,7 @@ body.window--settings {
   gap: 6px;
   margin-top: auto;
   padding-top: 10px;
-  border-top: 1px solid #1e2631;
+  border-top: 1px solid var(--panel-line);
 }
 
 .sidebar__quit {
@@ -405,7 +470,7 @@ body.window--settings {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #c9a1a6;
+  color: var(--panel-quit);
   font: inherit;
   font-size: 11.5px;
   font-weight: 600;
@@ -414,16 +479,16 @@ body.window--settings {
 }
 
 .sidebar__quit:hover {
-  background: #2a2129;
-  color: #f4d8dc;
+  background: var(--panel-quit-bg);
+  color: var(--panel-quit-hover);
 }
 
 .sidebar__close {
   padding: 7px 10px;
   border: 0;
   border-radius: 8px;
-  background: #2c3746;
-  color: #f4f8ff;
+  background: var(--panel-raised);
+  color: var(--panel-text-strong);
   font: inherit;
   font-size: 11.5px;
   font-weight: 600;
@@ -431,7 +496,7 @@ body.window--settings {
 }
 
 .sidebar__close:hover {
-  background: #37445a;
+  background: var(--panel-raised-hover);
 }
 
 /* Content pane: a fixed header over a scrolling stack of setting cards. */
@@ -458,7 +523,7 @@ body.window--settings {
   justify-content: space-between;
   gap: 12px;
   padding: 18px 22px 14px;
-  border-bottom: 1px solid #1b232d;
+  border-bottom: 1px solid var(--panel-line-soft);
 }
 
 .settings__header h1 {
@@ -471,7 +536,7 @@ body.window--settings {
 .settings__header p {
   margin: 4px 0 0;
   max-width: 48ch;
-  color: #93a1b8;
+  color: var(--panel-subtle);
   font-size: 11.5px;
   line-height: 1.45;
 }
@@ -480,10 +545,10 @@ body.window--settings {
   flex: none;
   margin-top: 1px;
   padding: 3px 9px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 999px;
-  background: #1a2029;
-  color: #c1cee0;
+  background: var(--panel-sunken);
+  color: var(--panel-chip-text);
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -494,14 +559,14 @@ body.window--settings {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border: 1px solid #232c39;
+  border: 1px solid var(--panel-card-border);
   border-radius: 12px;
-  background: #161c24;
+  background: var(--panel-surface);
 }
 
 .settings__section h2 {
   margin: 0;
-  color: #8e9db6;
+  color: var(--panel-heading);
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.08em;
@@ -514,7 +579,7 @@ body.window--settings {
   gap: 4px;
   padding: 3px;
   border-radius: 9px;
-  background: #1a2029;
+  background: var(--panel-sunken);
 }
 
 .segmented--three {
@@ -526,24 +591,25 @@ body.window--settings {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #b6c3d6;
+  color: var(--panel-text-3);
   font: inherit;
   font-weight: 550;
   cursor: pointer;
 }
 
 .segmented button[aria-pressed='true'] {
-  background: #2c3746;
-  color: #f4f8ff;
+  background: var(--panel-pressed-bg);
+  color: var(--panel-text-strong);
+  box-shadow: var(--panel-pressed-shadow);
 }
 
 .settings__input {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background: #0d1117;
-  color: #f4f8ff;
+  background: var(--panel-input-bg);
+  color: var(--panel-text-strong);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13px;
   -webkit-user-select: text;
@@ -551,20 +617,21 @@ body.window--settings {
 }
 
 .settings__input:focus {
-  border-color: #4d7fd4;
+  border-color: var(--panel-accent);
   outline: none;
 }
 
 .settings__input[aria-invalid='true'] {
-  border-color: #d46d5f;
+  border-color: var(--panel-invalid-border);
 }
 
 .settings__preview {
   margin: 2px 0;
   padding: 10px;
   border-radius: 8px;
-  background: #0d1117;
-  color: #f7faff;
+  /* A mock desktop, not panel chrome: the stage stays dark so a near-white readout shows. */
+  background: var(--panel-stage-bg);
+  color: var(--panel-stage-text);
   font-size: 26px;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -576,13 +643,13 @@ body.window--settings {
 .settings__hint,
 .settings__warning {
   margin: 0;
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 11px;
   line-height: 1.45;
 }
 
 .settings__warning {
-  color: #e0a87a;
+  color: var(--panel-warning);
 }
 
 .presets {
@@ -593,22 +660,22 @@ body.window--settings {
 
 .presets button {
   padding: 4px 8px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 999px;
-  background: #161c24;
-  color: #b9c6d9;
+  background: var(--panel-control-bg);
+  color: var(--panel-quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
   cursor: pointer;
 }
 
 .presets button:hover {
-  border-color: #3d4c60;
-  color: #e8eef8;
+  border-color: var(--panel-border-hover);
+  color: var(--panel-text);
 }
 
 .settings__tokens summary {
-  color: #8e9db6;
+  color: var(--panel-heading);
   font-size: 11px;
   cursor: pointer;
 }
@@ -626,14 +693,14 @@ body.window--settings {
 }
 
 .settings__tokens dt {
-  color: #dbe4f2;
+  color: var(--panel-value);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
 }
 
 .settings__tokens dd {
   margin: 0;
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 11px;
 }
 
@@ -647,13 +714,13 @@ body.window--settings {
 .swatches__option {
   height: 26px;
   padding: 0;
-  border: 1px solid rgb(255 255 255 / 16%);
+  border: 1px solid var(--panel-swatch-border);
   border-radius: 7px;
   cursor: pointer;
 }
 
 .swatches__option[aria-pressed='true'] {
-  box-shadow: 0 0 0 2px #12161d, 0 0 0 4px #f4f8ff;
+  box-shadow: var(--panel-swatch-ring);
 }
 
 .settings__toggles {
@@ -666,13 +733,13 @@ body.window--settings {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font-size: 12px;
   cursor: pointer;
 }
 
 .settings__toggle input {
-  accent-color: #4d7fd4;
+  accent-color: var(--panel-accent);
   cursor: pointer;
 }
 
@@ -684,13 +751,13 @@ body.window--settings {
 
 .settings__range input[type='range'] {
   flex: 1;
-  accent-color: #4d7fd4;
+  accent-color: var(--panel-accent);
   cursor: pointer;
 }
 
 .settings__rangeValue {
   min-width: 42px;
-  color: #dbe4f2;
+  color: var(--panel-value);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   text-align: right;
@@ -707,28 +774,28 @@ body.window--settings {
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
-  border: 1px solid #232c39;
+  border: 1px solid var(--panel-card-border);
   border-radius: 9px;
-  background: #161c24;
-  color: #cfdaea;
+  background: var(--panel-control-bg);
+  color: var(--panel-text-2);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .fonts__option[aria-pressed='true'] {
-  border-color: #4d7fd4;
-  background: #1b2431;
+  border-color: var(--panel-accent);
+  background: var(--panel-selected-bg);
 }
 
 .fonts__sample {
-  color: #f4f8ff;
+  color: var(--panel-text-strong);
   font-size: 19px;
   line-height: 1.15;
 }
 
 .fonts__label {
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 10px;
   letter-spacing: 0.02em;
@@ -745,17 +812,17 @@ body.window--settings {
   flex-direction: column;
   gap: 4px;
   padding: 6px 6px 5px;
-  border: 1px solid #232c39;
+  border: 1px solid var(--panel-card-border);
   border-radius: 9px;
-  background: #161c24;
-  color: #cfdaea;
+  background: var(--panel-control-bg);
+  color: var(--panel-text-2);
   font: inherit;
   cursor: pointer;
 }
 
 .skins__option[aria-pressed='true'] {
-  border-color: #4d7fd4;
-  background: #1b2431;
+  border-color: var(--panel-accent);
+  background: var(--panel-selected-bg);
 }
 
 /* A dark tile keeps a transparent skin (Minimal, Neon) visible in the panel. */
@@ -775,7 +842,7 @@ body.window--settings {
 }
 
 .skins__label {
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 10px;
   letter-spacing: 0.02em;
 }
@@ -788,24 +855,24 @@ body.window--settings {
 
 .skins__pick {
   padding: 5px 10px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 999px;
-  background: #161c24;
-  color: #b9c6d9;
+  background: var(--panel-control-bg);
+  color: var(--panel-quiet);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
 }
 
 .skins__pick:hover {
-  border-color: #3d4c60;
-  color: #e8eef8;
+  border-color: var(--panel-border-hover);
+  color: var(--panel-text);
 }
 
 .skins__customName {
   min-width: 0;
   overflow: hidden;
-  color: #6f7d93;
+  color: var(--panel-label);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -835,20 +902,20 @@ body.window--settings {
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: #b6c3d6;
+  color: var(--panel-text-3);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .clockItem__pick:hover {
-  background: #161c24;
+  background: var(--panel-item-hover-bg);
 }
 
 .clockItem__pick[aria-pressed='true'] {
-  border-color: #2c3746;
-  background: #1b2431;
-  color: #f4f8ff;
+  border-color: var(--panel-pressed-border);
+  background: var(--panel-item-current-bg);
+  color: var(--panel-text-strong);
 }
 
 .clockItem__name {
@@ -858,14 +925,14 @@ body.window--settings {
 
 .clockItem__detail {
   overflow: hidden;
-  color: #7e8ca1;
+  color: var(--panel-detail);
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .clockItem__pick[aria-pressed='true'] .clockItem__detail {
-  color: #94a3ba;
+  color: var(--panel-current-detail);
 }
 
 .clockItem__remove {
@@ -873,7 +940,7 @@ body.window--settings {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #63718a;
+  color: var(--panel-remove);
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
@@ -887,8 +954,8 @@ body.window--settings {
 }
 
 .clockItem__remove:hover:not(:disabled) {
-  background: #2a2129;
-  color: #ffb4a8;
+  background: var(--panel-quit-bg);
+  color: var(--panel-danger-text);
 }
 
 .clockItem__remove:disabled {
@@ -927,7 +994,7 @@ body.window--settings {
 /* ---------- todos (settings) ---------- */
 
 .todos__connection > summary {
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font-size: 12px;
   cursor: pointer;
 }
@@ -938,7 +1005,7 @@ body.window--settings {
 
 .todos__change {
   margin-left: 6px;
-  color: #6f86a8;
+  color: var(--panel-link);
   font-size: 11px;
 }
 
@@ -952,7 +1019,7 @@ body.window--settings {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  color: #cfdaea;
+  color: var(--panel-text-2);
   font-size: 11px;
 }
 
@@ -971,10 +1038,10 @@ body.window--settings {
 .todos__actions button,
 .todos__unpin {
   padding: 5px 10px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background: #1a2029;
-  color: #dbe4f2;
+  background: var(--panel-sunken);
+  color: var(--panel-value);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -985,8 +1052,8 @@ body.window--settings {
 .todos__barActions button:hover:not(:disabled),
 .todos__actions button:hover:not(:disabled),
 .todos__unpin:hover:not(:disabled) {
-  border-color: #4d7fd4;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  color: var(--panel-text-strong);
 }
 
 .todos__row button:disabled,
@@ -994,7 +1061,7 @@ body.window--settings {
 .todos__barActions button:disabled,
 .todos__actions button:disabled,
 .todos__unpin:disabled {
-  color: #5a6575;
+  color: var(--panel-disabled);
   cursor: not-allowed;
 }
 
@@ -1006,7 +1073,7 @@ body.window--settings {
 }
 
 .todos__count {
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 11px;
 }
 
@@ -1024,9 +1091,9 @@ body.window--settings {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border: 1px solid #232c39;
+  border: 1px solid var(--panel-card-border);
   border-radius: 9px;
-  background: #161c24;
+  background: var(--panel-item-bg);
 }
 
 .todos__check {
@@ -1038,25 +1105,25 @@ body.window--settings {
 
 .todos__check input {
   margin-top: 2px;
-  accent-color: #4d7fd4;
+  accent-color: var(--panel-accent);
   cursor: pointer;
 }
 
 .todos__title {
   overflow-wrap: anywhere;
-  color: #eef4ff;
+  color: var(--panel-title);
   font-size: 12px;
   line-height: 1.35;
 }
 
 .todos__item--done .todos__title {
-  color: #7d8ca1;
+  color: var(--panel-done);
   text-decoration: line-through;
 }
 
 .todos__schedule {
   padding-left: 22px;
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 10.5px;
 }
 
@@ -1070,28 +1137,28 @@ body.window--settings {
 .todos__repeatChip {
   min-width: 30px;
   padding: 3px 6px;
-  border: 1px solid #2a3442;
+  border: 1px solid var(--panel-border);
   border-radius: 6px;
-  background: #1a2029;
-  color: #9aa8bd;
+  background: var(--panel-sunken);
+  color: var(--panel-repeat-text);
   font: inherit;
   font-size: 10px;
   cursor: pointer;
 }
 
 .todos__repeatChip:hover:not(:disabled) {
-  border-color: #4d7fd4;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  color: var(--panel-text-strong);
 }
 
 .todos__repeatChip--on {
-  border-color: #4d7fd4;
-  background: #21314a;
-  color: #f4f8ff;
+  border-color: var(--panel-accent);
+  background: var(--panel-chip-on-bg);
+  color: var(--panel-chip-on-text);
 }
 
 .todos__repeatChip:disabled {
-  color: #5a6575;
+  color: var(--panel-disabled);
   cursor: not-allowed;
 }
 
@@ -1100,8 +1167,8 @@ body.window--settings {
 }
 
 .todos__actions .todos__delete:hover:not(:disabled) {
-  border-color: #6d3d3d;
-  color: #ffb4a8;
+  border-color: var(--panel-danger-hover-border);
+  color: var(--panel-danger-text);
 }
 
 .todos__form {
@@ -1110,7 +1177,7 @@ body.window--settings {
   gap: 8px;
   margin-top: 6px;
   padding: 10px;
-  border: 1px dashed #2f3b4c;
+  border: 1px dashed var(--panel-form-border);
   border-radius: 9px;
 }
 
@@ -1118,7 +1185,7 @@ body.window--settings {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #8b99b0;
+  color: var(--panel-dim);
   font-size: 11px;
 }
 
@@ -1137,9 +1204,9 @@ body.window--settings {
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border: 1px solid #232c39;
+  border: 1px solid var(--panel-card-border);
   border-radius: 9px;
-  background: #141a22;
+  background: var(--panel-widget-bg);
 }
 
 .todos__widgetHead {
@@ -1147,14 +1214,14 @@ body.window--settings {
   flex-direction: column;
   gap: 2px;
   margin: 0;
-  color: #8e9db6;
+  color: var(--panel-heading);
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .todos__widgetHead span {
-  color: #eef4ff;
+  color: var(--panel-title);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0;
@@ -1197,7 +1264,7 @@ body.window--settings {
   height: 2px;
   overflow: hidden;
   border-radius: 999px;
-  background: #232c39;
+  background: var(--panel-card-border);
 }
 
 .todos__loading span {
@@ -1205,7 +1272,7 @@ body.window--settings {
   width: 40%;
   height: 100%;
   border-radius: inherit;
-  background: #4d7fd4;
+  background: var(--panel-accent);
   animation: todos-loading 1s ease-in-out infinite;
 }
 
@@ -1224,7 +1291,11 @@ body.window--todo {
 .todo-widget {
   position: absolute;
   inset: 0;
-  padding: 8px;
+  /* The animation halo, set on <html> from the widget window's `?halo=` (Rust's
+     `WIDGET_HALO`): the arrival animation scales and skews past the resting box, and the
+     webview clips at the window edge, so the window carries that room and the card pads by
+     it. Both sides read the same number, so they cannot drift apart. */
+  padding: var(--widget-halo, 0px);
   cursor: pointer;
   touch-action: none;
 }
@@ -1378,4 +1449,76 @@ body.window--todo {
   font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------- light theme ---------- */
+
+/* The panel follows the OS appearance (macOS Appearance, Windows app mode), and
+   `color-scheme` takes the native chrome — scrollbars, checkboxes, date pickers — with it.
+   Only the palette above is overridden here, so every panel rule follows the theme, including
+   the ones added later. The clock window and the todo widget keep their own colours: they
+   float over the desktop rather than sitting next to panel chrome. The preview stages stay
+   dark on purpose — a near-white readout is only readable on a dark stage. */
+@media (prefers-color-scheme: light) {
+  body.window--settings {
+    color-scheme: light;
+    --panel-bg: #f3f4f6;
+    --panel-sidebar-bg: #eceef1;
+    --panel-line: #d8dce3;
+    --panel-line-soft: #dde1e7;
+    --panel-surface: #ffffff;
+    --panel-control-bg: #f7f8fa;
+    --panel-item-bg: #fbfcfd;
+    --panel-hover-bg: #e2e5ea;
+    --panel-item-hover-bg: #e4e7ec;
+    --panel-sunken: #e7eaef;
+    --panel-input-bg: #ffffff;
+    --panel-raised: #d4d9e1;
+    --panel-raised-hover: #c3cad4;
+    --panel-pressed-bg: #ffffff;
+    --panel-pressed-border: #c2cad6;
+    --panel-pressed-shadow: 0 1px 3px rgb(16 21 27 / 14%);
+    --panel-current-bg: #d9e0ea;
+    --panel-item-current-bg: #dbe3ee;
+    --panel-selected-bg: #e8eefa;
+    --panel-chip-on-bg: #dbe6f8;
+    --panel-chip-on-text: #14304f;
+    --panel-widget-bg: #f4f6f9;
+    --panel-card-border: #e0e4ea;
+    --panel-border: #c9cfd8;
+    --panel-border-hover: #a9b2bf;
+    --panel-dash-border: #b9c0cb;
+    --panel-form-border: #c2cad6;
+    --panel-swatch-border: rgb(16 21 27 / 18%);
+    --panel-swatch-ring: 0 0 0 2px #ffffff, 0 0 0 4px #10151b;
+    --panel-text-strong: #10151b;
+    --panel-text: #1d232c;
+    --panel-text-2: #38424f;
+    --panel-text-3: #45505f;
+    --panel-value: #2a3441;
+    --panel-title: #161b22;
+    --panel-dim: #5f6b7c;
+    --panel-subtle: #5f6b7c;
+    --panel-label: #6b7686;
+    --panel-heading: #6b7686;
+    --panel-icon: #6b7686;
+    --panel-detail: #7b8697;
+    --panel-current-detail: #52606f;
+    --panel-chip-text: #46505e;
+    --panel-quiet: #46505e;
+    --panel-repeat-text: #53606f;
+    --panel-faint: #a4acb9;
+    --panel-disabled: #a4acb9;
+    --panel-done: #7b8697;
+    --panel-remove: #7f8a9a;
+    --panel-link: #5a6c86;
+    --panel-accent: #3b6fc4;
+    --panel-accent-icon: #2f60b0;
+    --panel-quit: #a04c50;
+    --panel-quit-bg: #f2e1e2;
+    --panel-quit-hover: #7d2a31;
+    --panel-warning: #97530f;
+    --panel-danger-hover-border: #d9a3a3;
+    --panel-danger-text: #b23a2f;
+  }
 }

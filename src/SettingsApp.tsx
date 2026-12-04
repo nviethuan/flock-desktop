@@ -27,7 +27,7 @@ import { alertSounds, playAlertSound } from './lib/sounds';
 export const FOCUS_EVENT = 'settings://focus-clock';
 
 /** One entry of the panel's sidebar navigation. Each section is a different job. */
-type SectionId = 'appearance' | 'countdown' | 'timezone' | 'todos';
+type SectionId = 'appearance' | 'timezone' | 'todos';
 
 interface SectionDef {
   id: SectionId;
@@ -44,13 +44,6 @@ const SECTIONS: readonly SectionDef[] = [
     label: 'Appearance',
     title: 'Appearance',
     hint: 'How this clock looks. Every change applies immediately.',
-    perClock: true,
-  },
-  {
-    id: 'countdown',
-    label: 'Countdown',
-    title: 'Countdown',
-    hint: 'Run a timer in this clock’s window, with an optional alert.',
     perClock: true,
   },
   {
@@ -179,11 +172,6 @@ function SectionIcon({ id }: { id: SectionId }) {
           <circle cx="8" cy="8" r="5.6" />
           <path d="M8 4.9V8l2.2 1.4" />
         </>
-      ) : id === 'countdown' ? (
-        <>
-          <path d="M4.6 2.4h6.8M4.6 13.6h6.8" />
-          <path d="M5.6 2.4v1.9L8 7.5l2.4-3.2V2.4M5.6 13.6v-1.9L8 8.5l2.4 3.2v1.9" />
-        </>
       ) : id === 'timezone' ? (
         <>
           <circle cx="8" cy="8" r="5.6" />
@@ -225,6 +213,11 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
 
   const index = settings.clocks.findIndex((entry) => entry.id === clock.id);
   const activeSection = SECTIONS.find((entry) => entry.id === section) ?? SECTIONS[0];
+  // A countdown clock keeps its timer and alert in Appearance too, so the hint has to say so.
+  const sectionHint =
+    section === 'appearance' && clock.displayMode === 'countdown'
+      ? 'How this clock looks, plus its countdown timer and alert. Every change applies immediately.'
+      : activeSection.hint;
 
   // Keep the controls in step when the value changes elsewhere (tray, another clock, drag).
   useEffect(() => {
@@ -456,7 +449,7 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
         <header className="settings__header">
           <div>
             <h1>{activeSection.title}</h1>
-            <p>{activeSection.hint}</p>
+            <p>{sectionHint}</p>
           </div>
           {activeSection.perClock ? (
             <span className="settings__chip" title={clockSummary(clock, zones)}>
@@ -498,9 +491,297 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                     ? 'A skin draws the time with hands or progress rings.'
                     : isDigital
                       ? 'The readout shows this clock’s time zone in a format you write.'
-                      : 'This window counts down; the timer itself is under Countdown.'}
+                      : 'This window counts down; the timer controls are right below.'}
                 </p>
               </section>
+
+              {isCountdown ? (
+                <>
+                  <section className="settings__section">
+                    <h2>Timer</h2>
+                    <div className="segmented" role="group" aria-label="How the countdown length is set">
+                      <button
+                        type="button"
+                        aria-pressed={countdownMode === 'duration'}
+                        onClick={() => setCountdownMode('duration')}
+                      >
+                        Run for a duration
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={countdownMode === 'target'}
+                        onClick={() => setCountdownMode('target')}
+                      >
+                        Run until a time
+                      </button>
+                    </div>
+                    <div className="countdown__controls">
+                      {countdownMode === 'duration' ? (
+                        <label className="countdown__duration">
+                          Duration
+                          <span className="countdown__durationFields">
+                            <input
+                              className="settings__input"
+                              type="number"
+                              min={0}
+                              max={99}
+                              value={Math.floor(countdownDuration / 3600)}
+                              aria-label="Countdown hours"
+                              onChange={(event) => {
+                                const hours = Math.min(99, Math.max(0, Number(event.target.value) || 0));
+                                setCountdownDuration(hours * 3600 + (countdownDuration % 3600));
+                              }}
+                            />
+                            <span>h</span>
+                            <input
+                              className="settings__input"
+                              type="number"
+                              min={0}
+                              max={59}
+                              value={Math.floor((countdownDuration % 3600) / 60)}
+                              aria-label="Countdown minutes"
+                              onChange={(event) => {
+                                const minutes = Math.min(59, Math.max(0, Number(event.target.value) || 0));
+                                setCountdownDuration(Math.floor(countdownDuration / 3600) * 3600 + minutes * 60 + (countdownDuration % 60));
+                              }}
+                            />
+                            <span>m</span>
+                            <input
+                              className="settings__input"
+                              type="number"
+                              min={0}
+                              max={59}
+                              value={countdownDuration % 60}
+                              aria-label="Countdown seconds"
+                              onChange={(event) => {
+                                const seconds = Math.min(59, Math.max(0, Number(event.target.value) || 0));
+                                setCountdownDuration(Math.floor(countdownDuration / 60) * 60 + seconds);
+                              }}
+                            />
+                            <span>s</span>
+                          </span>
+                        </label>
+                      ) : (
+                        <label className="countdown__duration">
+                          End at (local time)
+                          <input
+                            className="settings__input countdown__target"
+                            type="datetime-local"
+                            min={localDateTimeInput(Math.ceil(now / 60_000) * 60_000)}
+                            value={countdownTarget}
+                            aria-label="Countdown end date and time"
+                            onChange={(event) => setCountdownTarget(event.target.value)}
+                          />
+                        </label>
+                      )}
+                    </div>
+                    <p className="settings__hint">
+                      {countdownRunning
+                        ? `Running: ${formatCountdown(countdownLeft)} left. Pause keeps that time; Reset goes back to the duration.`
+                        : countdownMode === 'target'
+                          ? targetSeconds === null
+                            ? 'Pick a date and time in the future. Start then counts down to exactly that moment.'
+                            : targetSeconds > 0
+                              ? `Start counts down to ${new Date(targetTimestamp).toLocaleString()} (${formatCountdown(targetSeconds)} from now).`
+                              : 'That time has passed. Pick a future date and time to enable Start.'
+                          : countdownDuration > 0
+                            ? `Start counts down for ${formatCountdown(countdownDuration)} from the moment you press it.`
+                            : 'Set a duration above zero to enable Start.'}
+                    </p>
+                    <div className="countdown__actions">
+                      <button
+                        type="button"
+                        disabled={countdownRunning || !countdownStartReady}
+                        onClick={() => {
+                          const endsAt =
+                            countdownMode === 'target'
+                              ? targetTimestamp
+                              : Date.now() + countdownDuration * 1000;
+                          const remaining = Math.ceil((endsAt - Date.now()) / 1000);
+                          if (!Number.isFinite(endsAt) || remaining <= 0) return;
+                          setCountdownDuration(remaining);
+                          void updateClockSettings(clock.id, {
+                            countdownDurationSeconds: remaining,
+                            countdownRemainingSeconds: remaining,
+                            countdownEndsAt: endsAt,
+                          });
+                          setCountdownTarget('');
+                          setCountdownMode('duration');
+                        }}
+                      >
+                        {countdownStartReady ? `Start ${formatCountdown(countdownStartSeconds)}` : 'Start'}
+                      </button>
+                      {pausedSeconds > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateClockSettings(clock.id, {
+                              countdownRemainingSeconds: pausedSeconds,
+                              countdownEndsAt: Date.now() + pausedSeconds * 1000,
+                            })
+                          }
+                        >
+                          Resume {formatCountdown(pausedSeconds)}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={!countdownRunning}
+                        onClick={() =>
+                          void updateClockSettings(clock.id, {
+                            countdownRemainingSeconds: countdownLeft,
+                            countdownEndsAt: 0,
+                          })
+                        }
+                      >
+                        Pause
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateClockSettings(clock.id, {
+                            countdownRemainingSeconds: countdownDuration,
+                            countdownEndsAt: 0,
+                          })
+                        }
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="settings__section">
+                    <h2>Readout</h2>
+                    <div className="segmented" role="group" aria-label="Countdown display format">
+                      <button
+                        type="button"
+                        aria-pressed={clock.countdownDisplay === 'hhmmss'}
+                        onClick={() => void updateClockSettings(clock.id, { countdownDisplay: 'hhmmss' })}
+                      >
+                        HH:MM:SS
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={clock.countdownDisplay === 'seconds'}
+                        onClick={() => void updateClockSettings(clock.id, { countdownDisplay: 'seconds' })}
+                      >
+                        Seconds
+                      </button>
+                    </div>
+                    <p
+                      className="settings__preview"
+                      style={{
+                        fontFamily: fontStack(readoutFont),
+                        fontSize: `${Math.round(size * PREVIEW_SCALE)}px`,
+                        background: clock.digitalBackdrop ? undefined : 'transparent',
+                        ...digitalTextStyle(clock.digitalColor, clock.digitalNeon),
+                      }}
+                    >
+                      {clock.countdownDisplay === 'seconds'
+                        ? countdownPreview
+                        : formatCountdown(countdownPreview)}
+                    </p>
+                    <label className="countdown__animationSetting">
+                      Number animation
+                      <select
+                        className="settings__input settings__select"
+                        value={clock.countdownAnimation}
+                        aria-label="Countdown number animation"
+                        onChange={(event) =>
+                          void updateClockSettings(clock.id, {
+                            countdownAnimation: event.target.value as CountdownAnimation,
+                          })
+                        }
+                      >
+                        <option value="">None</option>
+                        <option value="animate__jello">animate__jello</option>
+                        <option value="animate__rubberBand">animate__rubberBand</option>
+                      </select>
+                    </label>
+                    {clock.countdownAnimation ? (
+                      <label className="countdown__animationSetting">
+                        Animate in the last N seconds
+                        <input
+                          className="settings__input"
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={clock.countdownAnimationLastSeconds}
+                          aria-label="Seconds remaining to start animation"
+                          onChange={(event) => {
+                            const value = Math.max(1, Math.min(60, Number(event.target.value) || 1));
+                            void updateClockSettings(clock.id, { countdownAnimationLastSeconds: value });
+                          }}
+                        />
+                      </label>
+                    ) : null}
+                  </section>
+
+                  <section className="settings__section">
+                    <h2>Alert</h2>
+                    <label className="settings__toggle">
+                      <input
+                        type="checkbox"
+                        checked={clock.countdownAlert}
+                        onChange={(event) =>
+                          void updateClockSettings(clock.id, { countdownAlert: event.target.checked })
+                        }
+                      />
+                      Sound alert when it finishes
+                    </label>
+                    {clock.countdownAlert ? (
+                      <>
+                        <div className="countdown__sound">
+                          <select
+                            className="settings__input settings__select"
+                            value={clock.countdownAlertSound}
+                            aria-label="Countdown alert sound"
+                            onChange={(event) =>
+                              void updateClockSettings(clock.id, {
+                                countdownAlertSound: event.target.value,
+                              })
+                            }
+                          >
+                            <option value="">System default</option>
+                            {sounds.map((sound) => (
+                              <option key={sound.id} value={sound.id}>
+                                {sound.label}
+                              </option>
+                            ))}
+                            {/* A saved sound can disappear when the OS library changes. */}
+                            {clock.countdownAlertSound &&
+                            !sounds.some((sound) => sound.id === clock.countdownAlertSound) ? (
+                              <option value={clock.countdownAlertSound}>{clock.countdownAlertSound}</option>
+                            ) : null}
+                          </select>
+                          <button
+                            type="button"
+                            className="countdown__preview"
+                            onClick={() => playAlertSound(clock.countdownAlertSound)}
+                          >
+                            Preview
+                          </button>
+                        </div>
+                        <label className="countdown__animationSetting">
+                          Repeat the sound every second in the last N seconds (0 = off, max 15)
+                          <input
+                            className="settings__input countdown__tickSeconds"
+                            type="number"
+                            min={0}
+                            max={15}
+                            value={clock.countdownAlertTickSeconds}
+                            aria-label="Seconds before the end to repeat the sound"
+                            onChange={(event) => {
+                              const value = Math.max(0, Math.min(15, Number(event.target.value) || 0));
+                              void updateClockSettings(clock.id, { countdownAlertTickSeconds: value });
+                            }}
+                          />
+                        </label>
+                      </>
+                    ) : null}
+                  </section>
+                </>
+              ) : null}
 
               {isAnalog ? (
                 <>
@@ -738,314 +1019,6 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                 </>
               ) : null}
             </>
-          ) : null}
-
-          {section === 'countdown' ? (
-            isCountdown ? (
-              <>
-                <section className="settings__section">
-                  <h2>Timer</h2>
-                  <div className="segmented" role="group" aria-label="How the countdown length is set">
-                    <button
-                      type="button"
-                      aria-pressed={countdownMode === 'duration'}
-                      onClick={() => setCountdownMode('duration')}
-                    >
-                      Run for a duration
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={countdownMode === 'target'}
-                      onClick={() => setCountdownMode('target')}
-                    >
-                      Run until a time
-                    </button>
-                  </div>
-                  <div className="countdown__controls">
-                    {countdownMode === 'duration' ? (
-                      <label className="countdown__duration">
-                        Duration
-                        <span className="countdown__durationFields">
-                          <input
-                            className="settings__input"
-                            type="number"
-                            min={0}
-                            max={99}
-                            value={Math.floor(countdownDuration / 3600)}
-                            aria-label="Countdown hours"
-                            onChange={(event) => {
-                              const hours = Math.min(99, Math.max(0, Number(event.target.value) || 0));
-                              setCountdownDuration(hours * 3600 + (countdownDuration % 3600));
-                            }}
-                          />
-                          <span>h</span>
-                          <input
-                            className="settings__input"
-                            type="number"
-                            min={0}
-                            max={59}
-                            value={Math.floor((countdownDuration % 3600) / 60)}
-                            aria-label="Countdown minutes"
-                            onChange={(event) => {
-                              const minutes = Math.min(59, Math.max(0, Number(event.target.value) || 0));
-                              setCountdownDuration(Math.floor(countdownDuration / 3600) * 3600 + minutes * 60 + (countdownDuration % 60));
-                            }}
-                          />
-                          <span>m</span>
-                          <input
-                            className="settings__input"
-                            type="number"
-                            min={0}
-                            max={59}
-                            value={countdownDuration % 60}
-                            aria-label="Countdown seconds"
-                            onChange={(event) => {
-                              const seconds = Math.min(59, Math.max(0, Number(event.target.value) || 0));
-                              setCountdownDuration(Math.floor(countdownDuration / 60) * 60 + seconds);
-                            }}
-                          />
-                          <span>s</span>
-                        </span>
-                      </label>
-                    ) : (
-                      <label className="countdown__duration">
-                        End at (local time)
-                        <input
-                          className="settings__input countdown__target"
-                          type="datetime-local"
-                          min={localDateTimeInput(Math.ceil(now / 60_000) * 60_000)}
-                          value={countdownTarget}
-                          aria-label="Countdown end date and time"
-                          onChange={(event) => setCountdownTarget(event.target.value)}
-                        />
-                      </label>
-                    )}
-                  </div>
-                  <p className="settings__hint">
-                    {countdownRunning
-                      ? `Running: ${formatCountdown(countdownLeft)} left. Pause keeps that time; Reset goes back to the duration.`
-                      : countdownMode === 'target'
-                        ? targetSeconds === null
-                          ? 'Pick a date and time in the future. Start then counts down to exactly that moment.'
-                          : targetSeconds > 0
-                            ? `Start counts down to ${new Date(targetTimestamp).toLocaleString()} (${formatCountdown(targetSeconds)} from now).`
-                            : 'That time has passed. Pick a future date and time to enable Start.'
-                        : countdownDuration > 0
-                          ? `Start counts down for ${formatCountdown(countdownDuration)} from the moment you press it.`
-                          : 'Set a duration above zero to enable Start.'}
-                  </p>
-                  <div className="countdown__actions">
-                    <button
-                      type="button"
-                      disabled={countdownRunning || !countdownStartReady}
-                      onClick={() => {
-                        const endsAt =
-                          countdownMode === 'target'
-                            ? targetTimestamp
-                            : Date.now() + countdownDuration * 1000;
-                        const remaining = Math.ceil((endsAt - Date.now()) / 1000);
-                        if (!Number.isFinite(endsAt) || remaining <= 0) return;
-                        setCountdownDuration(remaining);
-                        void updateClockSettings(clock.id, {
-                          countdownDurationSeconds: remaining,
-                          countdownRemainingSeconds: remaining,
-                          countdownEndsAt: endsAt,
-                        });
-                        setCountdownTarget('');
-                        setCountdownMode('duration');
-                      }}
-                    >
-                      {countdownStartReady ? `Start ${formatCountdown(countdownStartSeconds)}` : 'Start'}
-                    </button>
-                    {pausedSeconds > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateClockSettings(clock.id, {
-                            countdownRemainingSeconds: pausedSeconds,
-                            countdownEndsAt: Date.now() + pausedSeconds * 1000,
-                          })
-                        }
-                      >
-                        Resume {formatCountdown(pausedSeconds)}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={!countdownRunning}
-                      onClick={() =>
-                        void updateClockSettings(clock.id, {
-                          countdownRemainingSeconds: countdownLeft,
-                          countdownEndsAt: 0,
-                        })
-                      }
-                    >
-                      Pause
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void updateClockSettings(clock.id, {
-                          countdownRemainingSeconds: countdownDuration,
-                          countdownEndsAt: 0,
-                        })
-                      }
-                    >
-                      Reset
-                    </button>
-                  </div>
-                </section>
-
-                <section className="settings__section">
-                  <h2>Readout</h2>
-                  <div className="segmented" role="group" aria-label="Countdown display format">
-                    <button
-                      type="button"
-                      aria-pressed={clock.countdownDisplay === 'hhmmss'}
-                      onClick={() => void updateClockSettings(clock.id, { countdownDisplay: 'hhmmss' })}
-                    >
-                      HH:MM:SS
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={clock.countdownDisplay === 'seconds'}
-                      onClick={() => void updateClockSettings(clock.id, { countdownDisplay: 'seconds' })}
-                    >
-                      Seconds
-                    </button>
-                  </div>
-                  <p
-                    className="settings__preview"
-                    style={{
-                      fontFamily: fontStack(readoutFont),
-                      fontSize: `${Math.round(size * PREVIEW_SCALE)}px`,
-                      background: clock.digitalBackdrop ? undefined : 'transparent',
-                      ...digitalTextStyle(clock.digitalColor, clock.digitalNeon),
-                    }}
-                  >
-                    {clock.countdownDisplay === 'seconds'
-                      ? countdownPreview
-                      : formatCountdown(countdownPreview)}
-                  </p>
-                  <label className="countdown__animationSetting">
-                    Number animation
-                    <select
-                      className="settings__input settings__select"
-                      value={clock.countdownAnimation}
-                      aria-label="Countdown number animation"
-                      onChange={(event) =>
-                        void updateClockSettings(clock.id, {
-                          countdownAnimation: event.target.value as CountdownAnimation,
-                        })
-                      }
-                    >
-                      <option value="">None</option>
-                      <option value="animate__jello">animate__jello</option>
-                      <option value="animate__rubberBand">animate__rubberBand</option>
-                    </select>
-                  </label>
-                  {clock.countdownAnimation ? (
-                    <label className="countdown__animationSetting">
-                      Animate in the last N seconds
-                      <input
-                        className="settings__input"
-                        type="number"
-                        min={1}
-                        max={60}
-                        value={clock.countdownAnimationLastSeconds}
-                        aria-label="Seconds remaining to start animation"
-                        onChange={(event) => {
-                          const value = Math.max(1, Math.min(60, Number(event.target.value) || 1));
-                          void updateClockSettings(clock.id, { countdownAnimationLastSeconds: value });
-                        }}
-                      />
-                    </label>
-                  ) : null}
-                </section>
-
-                <section className="settings__section">
-                  <h2>Alert</h2>
-                  <label className="settings__toggle">
-                    <input
-                      type="checkbox"
-                      checked={clock.countdownAlert}
-                      onChange={(event) =>
-                        void updateClockSettings(clock.id, { countdownAlert: event.target.checked })
-                      }
-                    />
-                    Sound alert when it finishes
-                  </label>
-                  {clock.countdownAlert ? (
-                    <>
-                      <div className="countdown__sound">
-                        <select
-                          className="settings__input settings__select"
-                          value={clock.countdownAlertSound}
-                          aria-label="Countdown alert sound"
-                          onChange={(event) =>
-                            void updateClockSettings(clock.id, {
-                              countdownAlertSound: event.target.value,
-                            })
-                          }
-                        >
-                          <option value="">System default</option>
-                          {sounds.map((sound) => (
-                            <option key={sound.id} value={sound.id}>
-                              {sound.label}
-                            </option>
-                          ))}
-                          {/* A saved sound can disappear when the OS library changes. */}
-                          {clock.countdownAlertSound &&
-                          !sounds.some((sound) => sound.id === clock.countdownAlertSound) ? (
-                            <option value={clock.countdownAlertSound}>{clock.countdownAlertSound}</option>
-                          ) : null}
-                        </select>
-                        <button
-                          type="button"
-                          className="countdown__preview"
-                          onClick={() => playAlertSound(clock.countdownAlertSound)}
-                        >
-                          Preview
-                        </button>
-                      </div>
-                      <label className="countdown__animationSetting">
-                        Repeat the sound every second in the last N seconds (0 = off, max 15)
-                        <input
-                          className="settings__input countdown__tickSeconds"
-                          type="number"
-                          min={0}
-                          max={15}
-                          value={clock.countdownAlertTickSeconds}
-                          aria-label="Seconds before the end to repeat the sound"
-                          onChange={(event) => {
-                            const value = Math.max(0, Math.min(15, Number(event.target.value) || 0));
-                            void updateClockSettings(clock.id, { countdownAlertTickSeconds: value });
-                          }}
-                        />
-                      </label>
-                    </>
-                  ) : null}
-                </section>
-              </>
-            ) : (
-              <section className="settings__section">
-                <h2>Countdown is off for this clock</h2>
-                <p className="settings__hint">
-                  This window shows {isAnalog ? 'an analog face' : 'the time of day'} right now.
-                  Switch its display mode to Countdown and the timer controls appear here; the
-                  clock keeps its position, font and colours.
-                </p>
-                <div className="settings__actions">
-                  <button
-                    type="button"
-                    className="settings__primary"
-                    onClick={() => void updateClockSettings(clock.id, { displayMode: 'countdown' })}
-                  >
-                    Switch to Countdown
-                  </button>
-                </div>
-              </section>
-            )
           ) : null}
 
           {section === 'timezone' ? (

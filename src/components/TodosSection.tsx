@@ -3,6 +3,7 @@ import { useTodos } from '../hooks/useTodos';
 import { DIGITAL_COLORS, digitalColorLabel } from '../lib/colors';
 import {
   createTodo,
+  DEFAULT_WIDGET_STYLE,
   deleteTodo,
   describeTodoError,
   hasStarted,
@@ -18,7 +19,13 @@ import {
   WEEKDAYS,
   wouldChainInCycle,
 } from '../lib/todos';
-import type { Todo, TodoInput, TodosSnapshot, TodoWidgetAttention } from '../lib/todos';
+import type {
+  Todo,
+  TodoInput,
+  TodosSnapshot,
+  TodoWidgetAttention,
+  TodoWidgetStyle,
+} from '../lib/todos';
 
 /** `YYYY-MM-DDTHH:mm` in the user's zone, which is what `datetime-local` expects. */
 function localDateTimeInput(timestamp: number): string {
@@ -428,7 +435,10 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
   const [apiUrl, setApiUrl] = useState(config.apiUrl);
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
-  const widgetScaleValue = config.widgets[0]?.scale ?? 1;
+  // The style is saved even with no widget open: it is the default for the ones opened later.
+  const widgetStyle: TodoWidgetStyle =
+    config.lastWidget ?? config.widgets[0] ?? DEFAULT_WIDGET_STYLE;
+  const widgetScaleValue = widgetStyle.scale;
   const [widgetScale, setWidgetScale] = useState(widgetScaleValue);
 
   const [refreshKey, setRefreshKey] = useState(0);
@@ -445,7 +455,7 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
 
   // Dragging the slider fires on every pixel; one style write is enough per pause.
   useEffect(() => {
-    if (config.widgets.length === 0 || Math.abs(widgetScale - widgetScaleValue) < 0.001) return;
+    if (Math.abs(widgetScale - widgetScaleValue) < 0.001) return;
     const timer = window.setTimeout(() => {
       void styleTodoWidget({ scale: widgetScale }).catch((styleError: unknown) => {
         setError(describeTodoError(styleError));
@@ -807,120 +817,123 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
               );
             })}
           </ul>
-
-          {config.widgets.length > 0 ? (
-            <div className="todos__widget">
-              <p className="todos__widgetHead">
-                Countdown widgets
-                <span>
-                  {config.widgets.length === 1
-                    ? '1 todo on the desktop'
-                    : `${config.widgets.length} todos on the desktop`}
-                </span>
-              </p>
-              <ul className="todos__widgetList">
-                {config.widgets.map((widget) => {
-                  const todo = todos.find((entry) => entry.id === widget.todoId) ?? null;
-                  const start = todo?.startAt ? Date.parse(todo.startAt) : NaN;
-                  const appears =
-                    todo && !hasStarted(todo) && Number.isFinite(start)
-                      ? ` · appears ${localDateTime(start)}`
-                      : '';
-                  return (
-                    <li key={widget.todoId}>
-                      <span>
-                        {todo ? `${todo.title}${appears}` : 'No longer in the list'}
-                        {widget.auto ? ' · automatic' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void mutate(() => unpinTodoWidget(widget.todoId), 'Widget removed.')
-                        }
-                        disabled={busy}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <div className="swatches" role="group" aria-label="Widget colour">
-                {DIGITAL_COLORS.map((color) => (
-                  <button
-                    key={color.value}
-                    type="button"
-                    className="swatches__option"
-                    style={{ background: color.value }}
-                    aria-pressed={config.widgets.every((widget) => widget.color === color.value)}
-                    aria-label={color.label}
-                    title={color.label}
-                    onClick={() => void mutate(() => styleTodoWidget({ color: color.value }))}
-                  />
-                ))}
-              </div>
-              <p className="settings__hint">
-                {digitalColorLabel(config.widgets[0].color)}. Every widget counts down to its
-                todo's deadline and shows a progress bar for its duration. A todo with a start
-                time opens its own widget when that time arrives; a todo without one waits for
-                Pin widget. Pick repeat days to make it come back on each of them, like an alarm.
-                Overlapping todos each get a widget, with no count limit. A widget that opens at
-                its start time keeps animating until you hover it.
-              </p>
-              <label className="todos__field">
-                Opening animation
-                <select
-                  className="settings__input settings__select"
-                  value={config.widgets[0].attention}
-                  onChange={(event) =>
-                    void mutate(() =>
-                      styleTodoWidget({ attention: event.target.value as TodoWidgetAttention }),
-                    )
-                  }
-                >
-                  <option value="rubberBand">animate__rubberBand</option>
-                  <option value="jello">animate__jello</option>
-                  <option value="none">None</option>
-                </select>
-              </label>
-              <div className="settings__range">
-                <input
-                  type="range"
-                  min={60}
-                  max={200}
-                  step={5}
-                  value={Math.round(widgetScale * 100)}
-                  aria-label="Widget size"
-                  onChange={(event) => setWidgetScale(Number(event.target.value) / 100)}
-                />
-                <output className="settings__rangeValue">{Math.round(widgetScale * 100)}%</output>
-              </div>
-              <div className="settings__toggles">
-                <label className="settings__toggle">
-                  <input
-                    type="checkbox"
-                    checked={config.widgets.every((widget) => widget.neon)}
-                    onChange={(event) =>
-                      void mutate(() => styleTodoWidget({ neon: event.target.checked }))
-                    }
-                  />
-                  Neon glow
-                </label>
-                <label className="settings__toggle">
-                  <input
-                    type="checkbox"
-                    checked={config.widgets.every((widget) => widget.backdrop)}
-                    onChange={(event) =>
-                      void mutate(() => styleTodoWidget({ backdrop: event.target.checked }))
-                    }
-                  />
-                  Dark backdrop
-                </label>
-              </div>
-            </div>
-          ) : null}
         </>
       ) : null}
+
+      <div className="todos__widget">
+        <p className="todos__widgetHead">
+          Countdown widgets
+          <span>
+            {config.widgets.length === 0
+              ? 'none on the desktop yet'
+              : config.widgets.length === 1
+                ? '1 todo on the desktop'
+                : `${config.widgets.length} todos on the desktop`}
+          </span>
+        </p>
+        {config.hasCredentials && config.widgets.length > 0 ? (
+          <ul className="todos__widgetList">
+            {config.widgets.map((widget) => {
+              const todo = todos.find((entry) => entry.id === widget.todoId) ?? null;
+              const start = todo?.startAt ? Date.parse(todo.startAt) : NaN;
+              const appears =
+                todo && !hasStarted(todo) && Number.isFinite(start)
+                  ? ` · appears ${localDateTime(start)}`
+                  : '';
+              return (
+                <li key={widget.todoId}>
+                  <span>
+                    {todo ? `${todo.title}${appears}` : 'No longer in the list'}
+                    {widget.auto ? ' · automatic' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void mutate(() => unpinTodoWidget(widget.todoId), 'Widget removed.')
+                    }
+                    disabled={busy}
+                  >
+                    Remove
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        <div className="swatches" role="group" aria-label="Widget colour">
+          {DIGITAL_COLORS.map((color) => (
+            <button
+              key={color.value}
+              type="button"
+              className="swatches__option"
+              style={{ background: color.value }}
+              aria-pressed={widgetStyle.color === color.value}
+              aria-label={color.label}
+              title={color.label}
+              onClick={() => void mutate(() => styleTodoWidget({ color: color.value }))}
+            />
+          ))}
+        </div>
+        <p className="settings__hint">
+          {digitalColorLabel(widgetStyle.color)}. These choices style every countdown widget
+          and are saved as the default for widgets that open later. Every widget counts down to
+          its todo's deadline and shows a progress bar for its duration. A todo with a start
+          time opens its own widget when that time arrives; a todo without one waits for Pin
+          widget. Pick repeat days to make it come back on each of them, like an alarm.
+          Overlapping todos each get a widget, with no count limit. A widget that opens at its
+          start time keeps animating until you hover it.
+        </p>
+        <label className="todos__field">
+          Opening animation
+          <select
+            className="settings__input settings__select"
+            value={widgetStyle.attention}
+            onChange={(event) =>
+              void mutate(() =>
+                styleTodoWidget({ attention: event.target.value as TodoWidgetAttention }),
+              )
+            }
+          >
+            <option value="rubberBand">animate__rubberBand</option>
+            <option value="jello">animate__jello</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <div className="settings__range">
+          <input
+            type="range"
+            min={60}
+            max={200}
+            step={5}
+            value={Math.round(widgetScale * 100)}
+            aria-label="Widget size"
+            onChange={(event) => setWidgetScale(Number(event.target.value) / 100)}
+          />
+          <output className="settings__rangeValue">{Math.round(widgetScale * 100)}%</output>
+        </div>
+        <div className="settings__toggles">
+          <label className="settings__toggle">
+            <input
+              type="checkbox"
+              checked={widgetStyle.neon}
+              onChange={(event) =>
+                void mutate(() => styleTodoWidget({ neon: event.target.checked }))
+              }
+            />
+            Neon glow
+          </label>
+          <label className="settings__toggle">
+            <input
+              type="checkbox"
+              checked={widgetStyle.backdrop}
+              onChange={(event) =>
+                void mutate(() => styleTodoWidget({ backdrop: event.target.checked }))
+              }
+            />
+            Dark backdrop
+          </label>
+        </div>
+      </div>
     </section>
   );
 }

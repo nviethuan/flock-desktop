@@ -75,6 +75,24 @@ export interface TodoWidgetSettings {
   backdrop: boolean;
 }
 
+/** The look every widget shares, and the default for widgets opened later. */
+export interface TodoWidgetStyle {
+  scale: number;
+  attention: TodoWidgetAttention;
+  color: string;
+  neon: boolean;
+  backdrop: boolean;
+}
+
+/** Shown before the first choice is saved; mirrors `TodoWidgetSettings::default()` in Rust. */
+export const DEFAULT_WIDGET_STYLE: TodoWidgetStyle = {
+  scale: 1,
+  attention: 'rubberBand',
+  color: '#f3f7ff',
+  neon: false,
+  backdrop: true,
+};
+
 /** A todo that comes back on the same local weekdays, like an alarm. */
 export interface TodoRepeat {
   todoId: string;
@@ -89,6 +107,8 @@ export interface TodoConfig {
   hasCredentials: boolean;
   /** Every widget on the desktop, one per todo; there is no count limit. */
   widgets: TodoWidgetSettings[];
+  /** The saved look, kept even with no widget open, for the widgets opened later. */
+  lastWidget: TodoWidgetSettings | null;
   /** Weekday loops; a todo without an entry runs once. */
   repeats: TodoRepeat[];
 }
@@ -141,6 +161,7 @@ const EMPTY: TodosSnapshot = {
     keyHint: '',
     hasCredentials: false,
     widgets: [],
+    lastWidget: null,
     repeats: [],
   },
   todos: [],
@@ -312,6 +333,30 @@ export function repeatDays(config: TodoConfig, todoId: string): number[] {
 }
 
 /**
+ * `now` shifted by `dayOffset` days (negative for past days) and set to `anchor`'s local time
+ * of day, or `null` when that time does not exist on that day. A spring-forward day has no
+ * 02:30, and `setHours` would slide it to 03:30; `local_moment` in `src-tauri/src/todos.rs`
+ * has no moment for it either, so a loop skips that day instead of naming a time it never
+ * opened at.
+ */
+function anchorOnDay(now: number, dayOffset: number, anchor: Date): Date | null {
+  const candidate = new Date(now);
+  candidate.setDate(candidate.getDate() + dayOffset);
+  candidate.setHours(
+    anchor.getHours(),
+    anchor.getMinutes(),
+    anchor.getSeconds(),
+    anchor.getMilliseconds(),
+  );
+  const exists =
+    candidate.getHours() === anchor.getHours() &&
+    candidate.getMinutes() === anchor.getMinutes() &&
+    candidate.getSeconds() === anchor.getSeconds() &&
+    candidate.getMilliseconds() === anchor.getMilliseconds();
+  return exists ? candidate : null;
+}
+
+/**
  * The latest moment a repeating todo should have opened at: its `startAt` weekday and time
  * of day, moved to the most recent selected day. `null` before the first one.
  */
@@ -319,22 +364,39 @@ export function occurrenceMs(todo: Todo, days: number[], now = Date.now()): numb
   const start = startAtMs(todo);
   if (start === null) return null;
   if (days.length === 0) return start <= now ? start : null;
-  const first = new Date(start);
+  const anchor = new Date(start);
   let latest: number | null = null;
   for (let back = 0; back <= 6; back += 1) {
-    const candidate = new Date(now);
-    candidate.setDate(candidate.getDate() - back);
-    candidate.setHours(
-      first.getHours(),
-      first.getMinutes(),
-      first.getSeconds(),
-      first.getMilliseconds(),
-    );
+    const candidate = anchorOnDay(now, -back, anchor);
+    if (candidate === null) continue;
     const at = candidate.getTime();
     if (at > now || at < start || !days.includes(candidate.getDay())) continue;
     if (latest === null || at > latest) latest = at;
   }
   return latest;
+}
+
+/**
+ * The first moment after `now` this repeating todo opens again: the next selected weekday at
+ * its local time of day. `null` for a todo that runs once, or one with no anchor. Mirrors
+ * `next_occurrence` in `src-tauri/src/todos.rs`.
+ */
+export function nextOccurrenceMs(todo: Todo, days: number[], now = Date.now()): number | null {
+  if (days.length === 0) return null;
+  const first = startAtMs(todo);
+  if (first === null) return null;
+  const anchor = new Date(first);
+  let earliest: number | null = null;
+  // A week ahead, not six days: with one selected weekday the next occurrence is seven
+  // days out, and stopping at six would report “no next occurrence”.
+  for (let ahead = 0; ahead <= 7; ahead += 1) {
+    const candidate = anchorOnDay(now, ahead, anchor);
+    if (candidate === null) continue;
+    const at = candidate.getTime();
+    if (at <= now || at < first || !days.includes(candidate.getDay())) continue;
+    if (earliest === null || at < earliest) earliest = at;
+  }
+  return earliest;
 }
 
 /**
