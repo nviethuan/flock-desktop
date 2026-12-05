@@ -1,6 +1,6 @@
 [package]
 name = "flock"
-version = "0.1.0"
+version = "0.1.1"
 description = "An always-on-top analog clock"
 authors = ["Flock"]
 edition = "2021"

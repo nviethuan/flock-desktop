@@ -86,6 +86,32 @@ npm run tauri build    # dmg/app (macOS), msi+nsis (Windows), deb+AppImage (Linu
 Prerequisites: Node 20.19+/22.12+, Rust 1.90+, and the platform webview
 (WebKitGTK 4.1 + `libayatana-appindicator3` on Linux, WebView2 on Windows).
 
+## Versioning
+
+`package.json` holds the app version; `src-tauri/tauri.conf.json` reads it from
+there (`"version": "../package.json"`), so every installer and bundle metadata
+follows one number.
+
+```bash
+npm run version:show                    # current version
+npm run version:patch                   # 0.1.0 -> 0.1.1 (also minor / major)
+npm run version:set -- 1.2.0            # explicit version
+npm run build:macos                     # then build:windows / build:linux
+```
+
+The same three `build:*` scripts run in CI: `.github/workflows/build.yml` builds all
+platforms in parallel (`workflow_dispatch`, or any `v*` tag) and uploads the
+installers as artifacts named `flock-<version>-<platform>`, where `<platform>` is
+`macOS-arm64`, `macOS-x64`, `Windows` or `Linux` (the Intel Mac build is
+cross-compiled with `--target x86_64-apple-darwin`). On a `v*` tag it also creates
+the GitHub Release named `Flock <version>` and attaches both `.dmg` files
+(`…_aarch64.dmg`, `…_x64.dmg`), the `.msi`, `.exe`, `.deb` and `.AppImage`.
+
+The bump script (`scripts/version.mjs`) updates `package.json`,
+`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
+`src-tauri/Cargo.lock`; it never commits or tags. See
+[`docs/versioning.md`](docs/versioning.md) for the full release flow.
+
 ### Scaffolding the same project from scratch
 
 The repository is already complete; these are the equivalent bootstrap commands.

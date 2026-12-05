@@ -3,8 +3,10 @@
 # src-tauri/target/release/bundle/{macos,dmg}.
 #
 # Usage: scripts/build-macos.sh [extra tauri build args]
-#   scripts/build-macos.sh                     # app + dmg
-#   scripts/build-macos.sh --bundles app       # app only, faster
+#   scripts/build-macos.sh                                      # app + dmg, this Mac's arch
+#   scripts/build-macos.sh --bundles app                        # app only, faster
+#   scripts/build-macos.sh --target x86_64-apple-darwin         # Intel build from an Apple Silicon Mac
+#                                                               # (needs: rustup target add x86_64-apple-darwin)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,11 +22,32 @@ if [[ ! -d node_modules ]]; then
   npm install
 fi
 
-echo "==> Building Flock for $(uname -m) (release)"
+VERSION="$(node -p "require('$ROOT/package.json').version")"
+echo "==> Building Flock $VERSION for $(uname -m) (release)"
 npm run tauri -- build "$@"
 
-APP="$ROOT/src-tauri/target/release/bundle/macos/Flock.app"
-DMG_DIR="$ROOT/src-tauri/target/release/bundle/dmg"
+# `tauri build --target <triple>` writes under target/<triple>/release instead of target/release.
+TARGET=""
+PROFILE="release"
+previous=""
+for arg in "$@"; do
+  case "$arg" in
+    --target=*) TARGET="${arg#--target=}" ;;
+    --debug|-d) PROFILE="debug" ;;
+    *)
+      if [[ "$previous" == "--target" ]]; then TARGET="$arg"; fi
+      ;;
+  esac
+  previous="$arg"
+done
+
+BUNDLE_DIR="$ROOT/src-tauri/target/$PROFILE/bundle"
+if [[ -n "$TARGET" ]]; then
+  BUNDLE_DIR="$ROOT/src-tauri/target/$TARGET/$PROFILE/bundle"
+fi
+
+APP="$BUNDLE_DIR/macos/Flock.app"
+DMG_DIR="$BUNDLE_DIR/dmg"
 
 echo
 if [[ -d "$APP" ]]; then

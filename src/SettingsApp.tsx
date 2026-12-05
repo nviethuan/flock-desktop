@@ -1,4 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useSettings } from './hooks/useSettings';
@@ -25,6 +26,30 @@ import { alertSounds, playAlertSound } from './lib/sounds';
 
 /** Sent by Rust when the panel is already open and another clock asks for it. */
 export const FOCUS_EVENT = 'settings://focus-clock';
+
+/**
+ * The version of the running bundle. Tauri reads it from `tauri.conf.json`, which in
+ * turn reads `package.json` (see `docs/versioning.md`), so this is the number the
+ * installer and the OS report — even for a build made long before this window opened.
+ * Read once: it cannot change while the app runs, and a failed read must not break the panel.
+ */
+function useAppVersion(): string | null {
+  const [version, setVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    getVersion()
+      .then((value) => {
+        if (live) setVersion(value);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return version;
+}
 
 /** One entry of the panel's sidebar navigation. Each section is a different job. */
 type SectionId = 'appearance' | 'timezone' | 'todos';
@@ -210,6 +235,7 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
   const [now, setNow] = useState(Date.now());
   const [skinError, setSkinError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const version = useAppVersion();
 
   const index = settings.clocks.findIndex((entry) => entry.id === clock.id);
   const activeSection = SECTIONS.find((entry) => entry.id === section) ?? SECTIONS[0];
@@ -442,6 +468,8 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
           <button type="button" className="sidebar__close" onClick={() => void invoke('close_settings')}>
             Close
           </button>
+          {/* Which build this is: the number the installers and the OS report. */}
+          <p className="sidebar__version">{version ? `Version ${version}` : ''}</p>
         </div>
       </aside>
 
