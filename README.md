@@ -105,7 +105,8 @@ installers as artifacts named `flock-<version>-<platform>`, where `<platform>` i
 `macOS-arm64`, `macOS-x64`, `Windows` or `Linux` (the Intel Mac build is
 cross-compiled with `--target x86_64-apple-darwin`). On a `v*` tag it also creates
 the GitHub Release named `Flock <version>` and attaches both `.dmg` files
-(`…_aarch64.dmg`, `…_x64.dmg`), the `.msi`, `.exe`, `.deb` and `.AppImage`.
+(`…_aarch64.dmg`, `…_x64.dmg`), the `.msi`, `.exe`, `.deb`, `.AppImage` and the
+`latest.json` manifest the in-app updater reads (see [Updates](#updates)).
 
 The bump script (`scripts/version.mjs`) updates `package.json`,
 `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and
@@ -129,6 +130,32 @@ npm install -D @types/react@19.3.0 @types/react-dom@19.3.0
 npm install -D vite@8.3.5 @vitejs/plugin-react@6.2.1 typescript@5.9.3 @types/node@24.19.2
 npx tauri icon src-tauri/icons/app-icon.png
 ```
+
+## Updates
+
+Flock updates itself. On every launch it asks
+`https://github.com/nviethuan/flock-desktop/releases/latest/download/latest.json`; when that
+manifest names a newer version it downloads, installs and restarts — no dialog over the
+always-on-top clock. The settings panel shows the state under **Version** in the sidebar,
+offers a **Check for updates** button, and a small select next to it picks the launch
+behaviour: **Auto** (default — install and restart on launch), **Check only** (look on
+launch, install when you click) and **Never** (no launch check; the button still works).
+
+- The check lives in Rust (`src-tauri/src/updates.rs`), once per launch for the whole app:
+  each clock is its own webview, so a check started from JavaScript would download the same
+  installer once per window. Debug builds skip it, so a dev build never replaces itself.
+- Updates must be signed. The public key sits in `tauri.conf.json`
+  (`plugins.updater.pubkey`); the private key never enters the repo and reaches CI as the
+  `TAURI_SIGNING_PRIVATE_KEY` secret. Losing it means every installed copy stops accepting
+  updates, so back it up.
+- CI publishes the manifest: each build job stages its update bundle with
+  `scripts/updater.mjs stage` (macOS archives are renamed per architecture, since both are
+  `Flock.app.tar.gz`), and the release job merges the fragments into `latest.json`. That
+  file is attached to the release, so `releases/latest/download/latest.json` always
+  describes the newest non-pre-release build.
+
+See [`docs/versioning.md`](docs/versioning.md#5-tự-động-cập-nhật-auto-update) for the key
+setup and the full flow.
 
 ## Architecture notes
 

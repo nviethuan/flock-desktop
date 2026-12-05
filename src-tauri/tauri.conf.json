@@ -16,9 +16,18 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/nviethuan/flock-desktop/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI1OUY1NTVBNDE4OUZENkIKUldSci9ZbEJXbFdmdFNIcnpndTJ5dTZRUUd3bkxYMVJ0V2N1Y0huVTdWWjVuWk5PaFJjc2pvZmEK"
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["dmg", "app", "msi", "nsis", "deb", "appimage"],
+    "createUpdaterArtifacts": true,
     "category": "Utility",
     "shortDescription": "An always-on-top analog clock",
     "longDescription": "Flock is a frameless, transparent, always-on-top analog clock with SVG skins, IANA time zones, click-through mode and a tray menu.",

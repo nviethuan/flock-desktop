@@ -22,6 +22,12 @@ if [[ ! -d node_modules ]]; then
   npm install
 fi
 
+# `createUpdaterArtifacts` makes the bundler sign the update archive, so a release build
+# needs the private key. CI supplies it as a secret; locally it lives in ~/.tauri/flock.key.
+if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" && -f "$HOME/.tauri/flock.key" ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$(cat "$HOME/.tauri/flock.key")"
+fi
+
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 echo "==> Building Flock $VERSION for $(uname -m) (release)"
 npm run tauri -- build "$@"

@@ -32,6 +32,9 @@ jobs:
             script: build:macos
             args: ''
             rustTargets: ''
+            # Key in latest.json, and the update bundle the updater downloads.
+            platform: darwin-aarch64
+            updater: src-tauri/target/release/bundle/macos/Flock.app.tar.gz
             artifacts: |
               src-tauri/target/release/bundle/dmg/*.dmg
           # Intel Macs. Cross-compiled on the same arm64 runner; the output lands in
@@ -41,6 +44,8 @@ jobs:
             script: build:macos
             args: --target x86_64-apple-darwin
             rustTargets: x86_64-apple-darwin
+            platform: darwin-x86_64
+            updater: src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Flock.app.tar.gz
             artifacts: |
               src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
           - name: Windows
@@ -48,6 +53,9 @@ jobs:
             script: build:windows
             args: ''
             rustTargets: ''
+            # The NSIS installer doubles as the update bundle (BUNDLE_TYPE: nsis).
+            platform: windows-x86_64
+            updater: src-tauri/target/release/bundle/nsis/*-setup.exe
             artifacts: |
               src-tauri/target/release/bundle/msi/*.msi
               src-tauri/target/release/bundle/nsis/*.exe
@@ -56,6 +64,8 @@ jobs:
             script: build:linux
             args: ''
             rustTargets: ''
+            platform: linux-x86_64
+            updater: src-tauri/target/release/bundle/appimage/*.AppImage
             artifacts: |
               src-tauri/target/release/bundle/deb/*.deb
               src-tauri/target/release/bundle/appimage/*.AppImage
@@ -111,19 +121,40 @@ jobs:
       # Intel entry passes `--target x86_64-apple-darwin`.
       - name: Build (${{ matrix.script }} ${{ matrix.args }})
         shell: bash
+        env:
+          # Signs the update bundle; the matching public key is in tauri.conf.json, so
+          # replacing this key makes every installed copy refuse future updates.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY repository secret (see docs/versioning.md, section 'Tự động cập nhật')."
+            exit 1
+          fi
           if [[ -n "${{ matrix.args }}" ]]; then
             npm run ${{ matrix.script }} -- ${{ matrix.args }}
           else
             npm run ${{ matrix.script }}
           fi
 
+      # Puts this platform's update bundle (and its signature) where the release job can
+      # find it, under a name no other platform can collide with.
+      - name: Stage the update bundle
+        shell: bash
+        run: |
+          node scripts/updater.mjs stage \
+            --platform "${{ matrix.platform }}" \
+            --glob "${{ matrix.updater }}"
+
       # Only the installers: a bare .app directory loses its file modes when zipped,
       # and the .dmg already contains a correct copy of the app.
       - uses: actions/upload-artifact@v4
         with:
           name: flock-${{ steps.version.outputs.version }}-${{ matrix.name }}
-          path: ${{ matrix.artifacts }}
+          path: |
+            ${{ matrix.artifacts }}
+            updater/*
           if-no-files-found: error
           retention-days: 14
 
@@ -147,6 +178,41 @@ jobs:
           merge-multiple: true
           path: release
 
+      # Every build job uploaded its platform fragment and update bundle under release/updater/.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # latest.json is what the running app fetches from releases/latest/download/latest.json;
+      # it has to be in this release, pointing at this release's assets.
+      # download-artifact restores the upload paths, so release/ holds nested folders
+      # (release/src-tauri/target/... , release/updater) — merge looks for the fragments
+      # anywhere underneath instead of assuming one layout.
+      - name: Build latest.json
+        shell: bash
+        run: |
+          node scripts/updater.mjs merge --dir release --out release/latest.json
+
+      # One flat folder with everything a user can download; the per-platform fragments and
+      # the duplicated updater copies are left out.
+      - name: Collect the release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          find release -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
+            -o -name '*.deb' -o -name '*.AppImage' -o -name 'latest.json' \) \
+            -exec cp {} assets/ \;
+          # The macOS update archive is only an asset from updater/, where it was signed and
+          # renamed per architecture; the raw copy under bundle/macos/ must not ship.
+          find release -type f -path '*/updater/*' -name '*.app.tar.gz' -exec cp {} assets/ \;
+          # `gh release` takes files only: a directory in this list would fail the upload.
+          if find assets -mindepth 1 -type d | grep -q .; then
+            echo "::error::assets/ contains a directory; the release upload only takes files"
+            exit 1
+          fi
+          ls -l assets
+
       - name: Create or update the GitHub Release
         shell: bash
         env:
@@ -161,11 +227,10 @@ jobs:
           PRERELEASE=""
           # A version like 1.3.0-beta.1 is published as a pre-release, not "latest".
           if [[ "$VERSION" == *-* ]]; then PRERELEASE="--prerelease"; fi
-          ls -l release
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release/* --clobber
+            gh release upload "$TAG" assets/* --clobber
           else
-            gh release create "$TAG" release/* \
+            gh release create "$TAG" assets/* \
               --title "Flock ${VERSION}" \
               --generate-notes \
               $PRERELEASE

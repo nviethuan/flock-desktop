@@ -113,6 +113,22 @@ pub enum CountdownDisplay {
     Seconds,
 }
 
+/// What the app does about a new release without being asked.
+///
+/// The manual "Check for updates" button works in every mode; this only decides what
+/// happens on launch, and whether a found update installs itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateMode {
+    /// Check, download, install and restart (the original behaviour).
+    #[default]
+    Auto,
+    /// Check at launch and offer the update; installing waits for a click.
+    Check,
+    /// Do not check at launch.
+    Never,
+}
+
 /// One on-screen clock: its window label, its bounds, and how it draws the time.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -224,6 +240,8 @@ pub struct Settings {
     /// Defaulted on its own, because `Settings`' container default would give `false`.
     #[serde(default = "default_true")]
     pub hide_dock_icon: bool,
+    /// `auto` (default), `check` or `never`; see `UpdateMode`.
+    pub update_mode: UpdateMode,
 }
 
 fn default_true() -> bool {
@@ -240,8 +258,14 @@ impl Default for Settings {
             smooth: true,
             launch_at_login: false,
             hide_dock_icon: true,
+            update_mode: UpdateMode::Auto,
         }
     }
+}
+
+/// The launch-time update behaviour; `updates.rs` reads it when the app starts.
+pub fn update_mode(app: &AppHandle) -> UpdateMode {
+    app.state::<SettingsState>().snapshot().update_mode
 }
 
 /// App-wide switches; the panel and the tray both write these.
@@ -254,6 +278,7 @@ pub struct SettingsPatch {
     pub smooth: Option<bool>,
     pub launch_at_login: Option<bool>,
     pub hide_dock_icon: Option<bool>,
+    pub update_mode: Option<UpdateMode>,
 }
 
 impl SettingsPatch {
@@ -275,6 +300,9 @@ impl SettingsPatch {
         }
         if let Some(value) = self.hide_dock_icon {
             settings.hide_dock_icon = value;
+        }
+        if let Some(value) = self.update_mode {
+            settings.update_mode = value;
         }
     }
 }
@@ -591,6 +619,8 @@ fn migrate_legacy(value: Value) -> Settings {
         smooth: globals.smooth.unwrap_or(defaults.smooth),
         launch_at_login: globals.launch_at_login.unwrap_or(defaults.launch_at_login),
         hide_dock_icon: globals.hide_dock_icon.unwrap_or(defaults.hide_dock_icon),
+        // The legacy shape predates the setting, so it starts at the default.
+        update_mode: defaults.update_mode,
     };
     normalize(&mut settings);
     settings

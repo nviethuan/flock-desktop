@@ -8,6 +8,12 @@ export type DisplayMode = 'analog' | 'digital' | 'countdown';
 export type CountdownDisplay = 'hhmmss' | 'seconds';
 export type CountdownAnimation = '' | 'animate__jello' | 'animate__rubberBand';
 
+/**
+ * What the app does about a new release on its own; kept in step with `UpdateMode` in
+ * `src-tauri/src/settings.rs`. The panel's button works in every mode.
+ */
+export type UpdateMode = 'auto' | 'check' | 'never';
+
 /** Kept in step with `MIN_DIGITAL_SIZE`/`MAX_DIGITAL_SIZE` in `src-tauri/src/settings.rs`. */
 export const DIGITAL_SIZE_MIN = 10;
 export const DIGITAL_SIZE_MAX = 100;
@@ -83,13 +89,21 @@ export interface Settings {
   launchAtLogin: boolean;
   /** macOS only: the app runs as an accessory, so it has no Dock icon. */
   hideDockIcon: boolean;
+  /** `auto` downloads and restarts on launch, `check` only offers, `never` stays put. */
+  updateMode: UpdateMode;
 }
 
 /** App-wide switches; the look of one clock is a `ClockPatch`. */
 export type SettingsPatch = Partial<
   Pick<
     Settings,
-    'opacity' | 'alwaysOnTop' | 'clickThrough' | 'smooth' | 'launchAtLogin' | 'hideDockIcon'
+    | 'opacity'
+    | 'alwaysOnTop'
+    | 'clickThrough'
+    | 'smooth'
+    | 'launchAtLogin'
+    | 'hideDockIcon'
+    | 'updateMode'
   >
 >;
 

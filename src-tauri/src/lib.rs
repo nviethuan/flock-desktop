@@ -2,6 +2,7 @@ mod settings;
 mod sound;
 mod todos;
 mod tray;
+mod updates;
 mod win;
 
 use tauri::{Manager, RunEvent};
@@ -17,6 +18,10 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        // The update endpoint, the signing pubkey and the artifact layout live in
+        // tauri.conf.json; the check itself is in updates.rs.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::UpdatesState::default())
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
             settings::update_settings,
@@ -37,6 +42,9 @@ pub fn run() {
             todos::todo_widget_style,
             todos::todo_set_repeat,
             todos::todo_widget_attention,
+            updates::update_status,
+            updates::check_updates,
+            updates::install_update,
             sound::alert_sounds,
             sound::play_alert_sound,
             win::resize_clock_box,
@@ -74,6 +82,10 @@ pub fn run() {
             if let Err(error) = settings::register_shortcut(&handle) {
                 eprintln!("flock: global shortcut unavailable: {error}");
             }
+
+            // Once per launch, after the windows exist: a new release installs itself and
+            // the app restarts. Debug builds skip it (updates.rs).
+            updates::start(&handle);
 
             Ok(())
         })
