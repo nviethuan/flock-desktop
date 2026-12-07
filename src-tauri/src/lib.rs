@@ -24,7 +24,6 @@ pub fn run() {
         .manage(updates::UpdatesState::default())
         .invoke_handler(tauri::generate_handler![
             settings::get_settings,
-            settings::update_settings,
             settings::update_clock,
             settings::add_clock,
             settings::remove_clock,
@@ -42,9 +41,6 @@ pub fn run() {
             todos::todo_widget_style,
             todos::todo_set_repeat,
             todos::todo_widget_attention,
-            updates::update_status,
-            updates::check_updates,
-            updates::install_update,
             sound::alert_sounds,
             sound::play_alert_sound,
             win::resize_clock_box,

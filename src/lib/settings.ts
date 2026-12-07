@@ -28,6 +28,8 @@ export const MAX_CLOCKS = 8;
 /** One always-on-top window; `id` is also its window label (`clock-1`, `clock-2`, …). */
 export interface ClockSettings {
   id: string;
+  /** Name the user gave this clock; empty shows the clock's position instead. */
+  label: string;
   x: number | null;
   y: number | null;
   /** Window size in logical pixels; analog keeps it square, digital hugs the readout. */
@@ -92,20 +94,6 @@ export interface Settings {
   /** `auto` downloads and restarts on launch, `check` only offers, `never` stays put. */
   updateMode: UpdateMode;
 }
-
-/** App-wide switches; the look of one clock is a `ClockPatch`. */
-export type SettingsPatch = Partial<
-  Pick<
-    Settings,
-    | 'opacity'
-    | 'alwaysOnTop'
-    | 'clickThrough'
-    | 'smooth'
-    | 'launchAtLogin'
-    | 'hideDockIcon'
-    | 'updateMode'
-  >
->;
 
 /** Bounds are owned by the window itself, so they are not part of a look patch. */
 export type ClockPatch = Partial<Omit<ClockSettings, 'id' | 'x' | 'y'>>;
@@ -177,11 +165,6 @@ export async function addClock(): Promise<Settings> {
 /** Destroys one clock window. The store keeps at least one clock. */
 export async function removeClock(clockId: string): Promise<Settings> {
   return publish(await invoke<Settings>('remove_clock', { clockId }));
-}
-
-/** Writes a patch through the window (which persists it and broadcasts the new snapshot). */
-export async function updateSettings(patch: SettingsPatch): Promise<Settings> {
-  return publish(await invoke<Settings>('update_settings', { patch }));
 }
 
 export type TimeZone = readonly [zone: string, label: string];

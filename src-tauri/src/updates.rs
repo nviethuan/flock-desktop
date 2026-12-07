@@ -2,24 +2,21 @@
 //!
 //! Every clock is its own webview, so a check started from JavaScript would run once per
 //! window and download the same installer several times. One check per launch lives here
-//! instead; the windows only render the status this module publishes.
+//! instead; the tray menu is the only update control and mirrors the state of this module.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::settings::UpdateMode;
+use crate::tray;
 
-/// Sent to every window whenever the updater state changes.
-pub const STATUS_EVENT: &str = "updates://status";
-
-/// What the settings panel shows. `state` is a small stable vocabulary the UI switches on:
-/// idle / checking / current / available / downloading / installing / restarting / error /
-/// disabled. `available` means an update was found but the user has to accept it
-/// (`update_mode = check`).
+/// What the tray item reports. `state` is a small stable vocabulary: idle / checking /
+/// current / available / downloading / installing / restarting / error / disabled.
+/// `available` means an update was found but the user has to accept it (`update_mode = check`).
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
@@ -70,7 +67,7 @@ impl UpdateStatus {
     }
 }
 
-/// The last status (so a panel opened later can catch up) and the one-check-at-a-time flag.
+/// The last status (so the tray can label itself) and the one-check-at-a-time flag.
 #[derive(Default)]
 pub struct UpdatesState {
     status: Mutex<Option<UpdateStatus>>,
@@ -83,27 +80,60 @@ fn publish(app: &AppHandle, status: UpdateStatus) {
             *slot = Some(status.clone());
         }
     }
-    if let Err(error) = app.emit(STATUS_EVENT, &status) {
-        eprintln!("flock: could not announce the update status: {error}");
+    // The tray menu is the only update control, so it mirrors the state as it changes.
+    tray::refresh_updates(app, Some(&status));
+}
+
+/// The last status: the tray label and its click behaviour both read it.
+pub fn current_status(app: &AppHandle) -> Option<UpdateStatus> {
+    app.try_state::<UpdatesState>()
+        .and_then(|state| state.status.lock().ok().and_then(|slot| slot.clone()))
+}
+
+/// The tray item's text and whether it can be clicked right now.
+pub fn tray_item(status: Option<&UpdateStatus>) -> (String, bool) {
+    let Some(status) = status else {
+        return ("Check for updates…".to_string(), true);
+    };
+    let version = status.version.as_deref().unwrap_or("the new version");
+    match status.state {
+        "disabled" => ("Updates unavailable in this build".to_string(), false),
+        "checking" => ("Checking for updates…".to_string(), false),
+        "current" => ("Up to date".to_string(), true),
+        "available" => (format!("Update to {version}"), true),
+        "downloading" => {
+            let percent = status
+                .progress
+                .map(|progress| format!(" {}%", progress.round() as i64))
+                .unwrap_or_default();
+            (format!("Downloading {version}{percent}…"), false)
+        }
+        "installing" => (format!("Installing {version}…"), false),
+        "restarting" => ("Restarting…".to_string(), false),
+        "error" => ("Update check failed — try again".to_string(), true),
+        _ => ("Check for updates…".to_string(), true),
     }
 }
 
-/// The panel asks for the current status when it opens, then listens for changes.
-#[tauri::command]
-pub fn update_status(state: tauri::State<'_, UpdatesState>) -> Option<UpdateStatus> {
-    state.status.lock().ok().and_then(|slot| slot.clone())
+/// Tray entry point: check, or accept an update that is already offered.
+pub fn tray_click(app: &AppHandle) {
+    let offered = current_status(app)
+        .is_some_and(|status| status.state == "available");
+    if offered {
+        install_update(app.clone());
+    } else {
+        check_updates(app.clone());
+    }
 }
 
-/// The panel's "Check for updates" button.
-#[tauri::command]
+/// The tray's update item when no update is on offer: check now.
 pub fn check_updates(app: AppHandle) {
     // In `auto` mode a click behaves exactly like the launch check; otherwise it only
-    // looks, and the found update waits in the panel for the user to accept it.
+    // looks, and the found update waits in the tray menu for the user to accept it.
     spawn(&app, crate::settings::update_mode(&app) == UpdateMode::Auto);
 }
 
-/// The panel's "Update to <version>" button: download, install and restart, whatever the mode.
-#[tauri::command]
+/// The tray's "Update to <version>" item: download, install and restart, whatever the mode.
 pub fn install_update(app: AppHandle) {
     spawn(&app, true);
 }
@@ -112,8 +142,8 @@ pub fn install_update(app: AppHandle) {
 pub fn start(app: &AppHandle) {
     let app = app.clone();
 
-    // A debug build must never replace itself with a released installer, and the panel
-    // hides the update line entirely when there is nothing it could do.
+    // A debug build must never replace itself with a released installer, and the tray item
+    // says so instead of checking.
     if cfg!(debug_assertions) {
         publish(&app, UpdateStatus::disabled());
         return;
@@ -121,7 +151,7 @@ pub fn start(app: &AppHandle) {
 
     let mode = crate::settings::update_mode(&app);
     if mode == UpdateMode::Never {
-        // Nothing happens on launch; the panel button still checks when asked.
+        // Nothing happens on launch; the tray item still checks when asked.
         publish(&app, UpdateStatus::plain("idle"));
         return;
     }

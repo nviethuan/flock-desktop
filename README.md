@@ -136,10 +136,12 @@ npx tauri icon src-tauri/icons/app-icon.png
 Flock updates itself. On every launch it asks
 `https://github.com/nviethuan/flock-desktop/releases/latest/download/latest.json`; when that
 manifest names a newer version it downloads, installs and restarts — no dialog over the
-always-on-top clock. The settings panel shows the state under **Version** in the sidebar,
-offers a **Check for updates** button, and a small select next to it picks the launch
-behaviour: **Auto** (default — install and restart on launch), **Check only** (look on
-launch, install when you click) and **Never** (no launch check; the button still works).
+always-on-top clock. The tray menu's **Updates** submenu is the control surface: its first
+item shows the current state and checks on demand (or installs an update that was already
+found), and the checkmarks below it pick the launch behaviour: **Auto (install on launch)**
+(default), **Check only** (look on launch, install when you click the item) and **Never**
+(no launch check; the item still works). The settings panel only shows the running
+**Version** in its sidebar.
 
 - The check lives in Rust (`src-tauri/src/updates.rs`), once per launch for the whole app:
   each clock is its own webview, so a check started from JavaScript would download the same

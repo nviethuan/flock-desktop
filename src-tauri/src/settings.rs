@@ -48,6 +48,8 @@ const DEFAULT_TIME_ZONE: &str = "system";
 const DEFAULT_FORMAT: &str = "HH:mm";
 const DEFAULT_FONT: &str = "jetbrains-mono";
 const MAX_FORMAT_LEN: usize = 64;
+/// User-given clock names are short enough for the panel's sidebar and the chip.
+pub const MAX_LABEL_LEN: usize = 40;
 
 /// Digital type size in CSS pixels. Format length never changes it: the window grows to
 /// hug the readout, and only a manual squeeze rescales or wraps the block.
@@ -135,6 +137,8 @@ pub enum UpdateMode {
 pub struct Clock {
     /// Window label, `clock-1`, `clock-2`, …
     pub id: String,
+    /// Name the user gave this clock; empty falls back to `Clock <n>` in the panel.
+    pub label: String,
     /// Outer window position in physical pixels.
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -187,6 +191,7 @@ impl Default for Clock {
     fn default() -> Self {
         Self {
             id: String::new(),
+            label: String::new(),
             x: None,
             y: None,
             width: None,
@@ -311,6 +316,7 @@ impl SettingsPatch {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ClockPatch {
+    pub label: Option<String>,
     pub skin_path: Option<String>,
     pub time_zone: Option<String>,
     /// Analog only: the square window side, which is also the size of the face.
@@ -338,6 +344,9 @@ pub struct ClockPatch {
 
 impl ClockPatch {
     fn apply(self, clock: &mut Clock) {
+        if let Some(value) = self.label {
+            clock.label = value;
+        }
         if let Some(value) = self.skin_path {
             clock.skin_path = value;
         }
@@ -512,6 +521,14 @@ fn is_valid_id(id: &str) -> bool {
 }
 
 fn normalize_clock(clock: &mut Clock) {
+    clock.label = clock
+        .label
+        .trim()
+        .chars()
+        .take(MAX_LABEL_LEN)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
     if clock.skin_path.trim().is_empty() {
         clock.skin_path = DEFAULT_SKIN.to_string();
     }
@@ -781,6 +798,8 @@ pub fn add_clock(app: AppHandle) -> Result<Settings, String> {
         .cloned()
         .unwrap_or_else(|| Clock::new(String::new()));
     clock.id = next_clock_id(&ids);
+    // The copy carries the last clock's look, never its name: the new clock is its own.
+    clock.label.clear();
     clock.x = None;
     clock.y = None;
     if let Some((x, y)) = win::cascade_position(&app, current.clocks.last()) {
@@ -864,11 +883,6 @@ pub fn register_shortcut(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn get_settings(state: tauri::State<'_, SettingsState>) -> Settings {
     state.snapshot()
-}
-
-#[tauri::command]
-pub fn update_settings(app: AppHandle, patch: SettingsPatch) -> Settings {
-    apply_patch(&app, patch)
 }
 
 #[tauri::command]

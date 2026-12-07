@@ -10,8 +10,11 @@ use tauri::{
 };
 
 use crate::{
-    settings::{self, ClockPatch, DisplayMode, Settings, SettingsPatch, SettingsState, FONTS, TIME_ZONES},
-    win,
+    settings::{
+        self, ClockPatch, DisplayMode, Settings, SettingsPatch, SettingsState, UpdateMode, FONTS,
+        TIME_ZONES,
+    },
+    updates, win,
 };
 
 pub const PICK_SKIN_EVENT: &str = "skin://pick";
@@ -38,6 +41,9 @@ pub struct TrayMenu {
     zones: Vec<(String, CheckMenuItem<Wry>)>,
     modes: Vec<(DisplayMode, CheckMenuItem<Wry>)>,
     fonts: Vec<(String, CheckMenuItem<Wry>)>,
+    /// The one update action, relabelled as the updater changes state.
+    update_check: MenuItem<Wry>,
+    update_modes: Vec<(UpdateMode, CheckMenuItem<Wry>)>,
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
@@ -167,6 +173,33 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         zone_items.push((zone.to_string(), item));
     }
 
+    // Updates live here rather than in the panel: the tray is where the app is reached
+    // when the Dock icon is hidden.
+    let update_check = MenuItem::with_id(
+        app,
+        "updates:check",
+        "Check for updates…",
+        true,
+        None::<&str>,
+    )?;
+    let update_separator = PredefinedMenuItem::separator(app)?;
+    let mut update_mode_items = Vec::with_capacity(3);
+    for (id, label, mode) in [
+        ("update-mode:auto", "Auto (install on launch)", UpdateMode::Auto),
+        ("update-mode:check", "Check only", UpdateMode::Check),
+        ("update-mode:never", "Never", UpdateMode::Never),
+    ] {
+        let item = CheckMenuItem::with_id(
+            app,
+            id,
+            label,
+            true,
+            settings.update_mode == mode,
+            None::<&str>,
+        )?;
+        update_mode_items.push((mode, item));
+    }
+
     let opacity_submenu = Submenu::with_items(
         app,
         "Opacity",
@@ -214,6 +247,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             .collect::<Vec<_>>(),
     )?;
 
+    let mut update_refs: Vec<&dyn IsMenuItem<Wry>> = vec![&update_check, &update_separator];
+    for (_, item) in &update_mode_items {
+        update_refs.push(item);
+    }
+    let update_submenu = Submenu::with_items(app, "Updates", true, &update_refs)?;
+
     let settings_open = MenuItem::with_id(app, "settings:open", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "app:quit", "Quit Flock", true, None::<&str>)?;
     let separator_top = PredefinedMenuItem::separator(app)?;
@@ -240,6 +279,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     items.push(&autostart);
     #[cfg(target_os = "macos")]
     items.push(&hide_dock);
+    items.push(&update_submenu);
     items.push(&settings_open);
     items.push(&quit);
 
@@ -281,7 +321,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         zones: zone_items,
         modes: mode_items,
         fonts: font_items,
+        update_check,
+        update_modes: update_mode_items,
     });
+
+    // A check may already have run (updates::start runs after the tray, but a rebuild or a
+    // future caller need not rely on that order).
+    refresh_updates(app, updates::current_status(app).as_ref());
 
     Ok(())
 }
@@ -343,6 +389,9 @@ pub fn refresh(app: &AppHandle) {
                 .all(|clock| clock.font == id.as_str()),
         );
     }
+    for (mode, item) in &menu.update_modes {
+        let _ = item.set_checked(settings.update_mode == *mode);
+    }
 
     let visible = win::clock_windows(app)
         .iter()
@@ -359,12 +408,24 @@ pub fn refresh(app: &AppHandle) {
     });
 }
 
+/// Keeps the Updates submenu in step with the updater: its label is the state, and a busy
+/// updater cannot be started twice from the menu.
+pub fn refresh_updates(app: &AppHandle, status: Option<&updates::UpdateStatus>) {
+    let Some(menu) = app.try_state::<TrayMenu>() else {
+        return;
+    };
+    let (label, enabled) = updates::tray_item(status);
+    let _ = menu.update_check.set_text(label);
+    let _ = menu.update_check.set_enabled(enabled);
+}
+
 fn handle_menu_event(app: &AppHandle, id: &str) {
     match id {
         "app:quit" => {
             settings::persist_now(app);
             app.exit(0);
         }
+        "updates:check" => updates::tray_click(app),
         "window:toggle" => win::toggle_visibility(app),
         "window:click-through" => settings::toggle_click_through(app),
         "skin:custom" => {
@@ -420,7 +481,20 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             );
         }
         other => {
-            if let Some(value) = other.strip_prefix("opacity:") {
+            if let Some(mode) = other.strip_prefix("update-mode:") {
+                let update_mode = match mode {
+                    "auto" => UpdateMode::Auto,
+                    "check" => UpdateMode::Check,
+                    _ => UpdateMode::Never,
+                };
+                settings::apply_patch(
+                    app,
+                    SettingsPatch {
+                        update_mode: Some(update_mode),
+                        ..SettingsPatch::default()
+                    },
+                );
+            } else if let Some(value) = other.strip_prefix("opacity:") {
                 if let Ok(opacity) = value.parse::<u8>() {
                     settings::apply_patch(
                         app,

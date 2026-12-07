@@ -19,19 +19,15 @@ import {
   settingsReady,
   timeZones,
   updateClockSettings,
-  updateSettings,
 } from './lib/settings';
 import type {
   ClockSettings,
   CountdownAnimation,
   Settings,
   TimeZone,
-  UpdateMode,
 } from './lib/settings';
 import { BUILTIN_SKINS, chooseSkinFile, describeError, loadSkin } from './lib/skins';
 import { alertSounds, playAlertSound } from './lib/sounds';
-import { checkForUpdates, installUpdate, listenUpdates, updatesStatus } from './lib/updates';
-import type { UpdateStatus } from './lib/updates';
 
 /** Sent by Rust when the panel is already open and another clock asks for it. */
 export const FOCUS_EVENT = 'settings://focus-clock';
@@ -58,137 +54,6 @@ function useAppVersion(): string | null {
   }, []);
 
   return version;
-}
-
-/**
- * The updater is checked once per launch in Rust; the panel only mirrors its status so the
- * user can see that an update is coming (and retry a failed check) without a dialog storm
- * over an always-on-top clock.
- */
-function useUpdateStatus(): [UpdateStatus | null, () => void, () => void] {
-  const [status, setStatus] = useState<UpdateStatus | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    let unlisten: (() => void) | undefined;
-
-    void listenUpdates((next) => {
-      if (live) setStatus(next);
-    }).then((unlistenFn) => {
-      if (live) unlisten = unlistenFn;
-      else unlistenFn();
-    });
-    // A check that already finished before this window opened is only in this snapshot.
-    void updatesStatus()
-      .then((next) => {
-        if (live && next) setStatus(next);
-      })
-      .catch(() => {});
-
-    return () => {
-      live = false;
-      unlisten?.();
-    };
-  }, []);
-
-  const check = () => {
-    void checkForUpdates().catch(() => {});
-  };
-  const install = () => {
-    void installUpdate().catch(() => {});
-  };
-
-  return [status, check, install];
-}
-
-/** Wording for the mode select next to the update button. */
-const UPDATE_MODE_HINTS: Record<UpdateMode, string> = {
-  auto: 'Install a new version and restart when Flock starts',
-  check: 'Look for a new version on launch, but wait for you to install it',
-  never: 'Never look for updates on its own; the button still checks on demand',
-};
-
-/**
- * The update line under the sidebar buttons: state, the manual check/install button, and
- * the mode select that decides what happens on launch in the first place.
- */
-function UpdateLine({
-  status,
-  mode,
-  onCheck,
-  onInstall,
-  onModeChange,
-}: {
-  status: UpdateStatus | null;
-  mode: UpdateMode;
-  onCheck: () => void;
-  onInstall: () => void;
-  onModeChange: (mode: UpdateMode) => void;
-}) {
-  const state = status?.state ?? 'idle';
-  // Debug builds never update themselves, so there is nothing honest to show.
-  if (state === 'disabled') return null;
-  const busy =
-    state === 'checking' ||
-    state === 'downloading' ||
-    state === 'installing' ||
-    state === 'restarting';
-  const percent = status?.progress != null ? ` ${Math.round(status.progress)}%` : '';
-  const label =
-    state === 'checking'
-      ? 'Checking for updates…'
-      : state === 'available'
-        ? `Update to ${status?.version ?? 'the new version'}`
-        : state === 'downloading'
-          ? `Downloading ${status?.version ?? ''}${percent}…`
-          : state === 'installing'
-            ? `Installing ${status?.version ?? ''}…`
-            : state === 'restarting'
-              ? 'Restarting…'
-              : state === 'current'
-                ? 'Up to date'
-                : 'Check for updates';
-
-  const title =
-    state === 'error'
-      ? (status?.message ?? 'The update check failed')
-      : state === 'available'
-        ? `Download ${status?.version ?? 'the new version'}, install it and restart Flock`
-        : state === 'current'
-          ? 'This is the newest version'
-          : UPDATE_MODE_HINTS[mode];
-
-  return (
-    <div className="sidebar__update">
-      <div className="sidebar__updateRow">
-        <button
-          type="button"
-          className="sidebar__updateButton"
-          disabled={busy}
-          title={title}
-          onClick={state === 'available' ? onInstall : onCheck}
-        >
-          {label}
-        </button>
-        <select
-          className="sidebar__updateMode"
-          aria-label="Automatic updates"
-          title={`Updates: ${UPDATE_MODE_HINTS[mode]}`}
-          value={mode}
-          onChange={(event) => onModeChange(event.target.value as UpdateMode)}
-        >
-          <option value="auto">Auto</option>
-          <option value="check">Check only</option>
-          <option value="never">Never</option>
-        </select>
-      </div>
-      {state === 'error' && status?.message ? (
-        <p className="sidebar__updateError" title={status.message}>
-          {status.message}
-        </p>
-      ) : null}
-    </div>
-  );
 }
 
 /** One entry of the panel's sidebar navigation. Each section is a different job. */
@@ -318,6 +183,11 @@ function clockSummary(clock: ClockSettings, zones: readonly TimeZone[]): string 
   return `Analog · ${look} · ${zone}`;
 }
 
+/** The name the panel shows: the user's own label, or the clock's place in the list. */
+function clockName(clock: ClockSettings, position: number): string {
+  return clock.label.trim() || `Clock ${position + 1}`;
+}
+
 /** Sidebar glyphs: one per section, drawn from the section id so they stay in step. */
 function SectionIcon({ id }: { id: SectionId }) {
   return (
@@ -375,8 +245,12 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
   const [now, setNow] = useState(Date.now());
   const [skinError, setSkinError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Renaming happens in place in the clock list: one clock at a time, saved on blur or Enter.
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  // Escape must not be undone by the blur that follows the input's removal.
+  const skipRenameBlur = useRef(false);
   const version = useAppVersion();
-  const [updateStatus, checkForUpdate, installTheUpdate] = useUpdateStatus();
 
   const index = settings.clocks.findIndex((entry) => entry.id === clock.id);
   const activeSection = SECTIONS.find((entry) => entry.id === section) ?? SECTIONS[0];
@@ -498,6 +372,30 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
     }
   };
 
+  const startRename = (entry: ClockSettings): void => {
+    onSelect(entry.id);
+    skipRenameBlur.current = false;
+    setRenameValue(entry.label);
+    setRenaming(entry.id);
+  };
+
+  const cancelRename = (): void => {
+    skipRenameBlur.current = true;
+    setRenaming(null);
+  };
+
+  // An empty name is allowed: it falls back to the clock's position in the list.
+  const finishRename = (entry: ClockSettings, save: boolean): void => {
+    if (renaming !== entry.id) return;
+    setRenaming(null);
+    if (!save) return;
+    const next = renameValue.trim();
+    if (next === entry.label) return;
+    void updateClockSettings(entry.id, { label: next }).catch((error: unknown) => {
+      setNotice(describeError(error));
+    });
+  };
+
   const isAnalog = clock.displayMode === 'analog';
   const isDigital = clock.displayMode === 'digital';
   const isCountdown = clock.displayMode === 'countdown';
@@ -544,22 +442,62 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
             <div className="clocks" role="list">
               {settings.clocks.map((entry, position) => (
                 <div className="clockItem" role="listitem" key={entry.id}>
+                  {renaming === entry.id ? (
+                    <input
+                      className="settings__input clockItem__rename"
+                      value={renameValue}
+                      maxLength={40}
+                      spellCheck={false}
+                      autoComplete="off"
+                      autoFocus
+                      aria-label={`Name for ${clockName(entry, position)}`}
+                      placeholder={`Clock ${position + 1}`}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onBlur={() => {
+                        if (skipRenameBlur.current) {
+                          skipRenameBlur.current = false;
+                          return;
+                        }
+                        finishRename(entry, true);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          finishRename(entry, true);
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="clockItem__pick"
+                      aria-pressed={entry.id === clock.id}
+                      onClick={() => onSelect(entry.id)}
+                    >
+                      <span className="clockItem__name">{clockName(entry, position)}</span>
+                      <span className="clockItem__detail">{clockSummary(entry, zones)}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="clockItem__pick"
-                    aria-pressed={entry.id === clock.id}
-                    onClick={() => onSelect(entry.id)}
+                    className="clockItem__renameButton"
+                    aria-label={`Rename ${clockName(entry, position)}`}
+                    title={`Rename ${clockName(entry, position)}`}
+                    onClick={() => startRename(entry)}
                   >
-                    <span className="clockItem__name">Clock {position + 1}</span>
-                    <span className="clockItem__detail">{clockSummary(entry, zones)}</span>
+                    ✎
                   </button>
                   <button
                     type="button"
                     className="clockItem__remove"
-                    aria-label={`Remove clock ${position + 1}`}
+                    aria-label={`Remove ${clockName(entry, position)}`}
                     title={
                       settings.clocks.length > 1
-                        ? `Remove clock ${position + 1}`
+                        ? `Remove ${clockName(entry, position)}`
                         : 'Flock keeps at least one clock'
                     }
                     disabled={settings.clocks.length <= 1}
@@ -611,13 +549,6 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
           </button>
           {/* Which build this is: the number the installers and the OS report. */}
           <p className="sidebar__version">{version ? `Version ${version}` : ''}</p>
-          <UpdateLine
-            status={updateStatus}
-            mode={settings.updateMode}
-            onCheck={checkForUpdate}
-            onInstall={installTheUpdate}
-            onModeChange={(next) => void updateSettings({ updateMode: next })}
-          />
         </div>
       </aside>
 
@@ -629,7 +560,7 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
           </div>
           {activeSection.perClock ? (
             <span className="settings__chip" title={clockSummary(clock, zones)}>
-              Clock {index + 1}
+              {clockName(clock, index)}
             </span>
           ) : null}
         </header>
