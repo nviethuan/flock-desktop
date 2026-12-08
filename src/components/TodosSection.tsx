@@ -13,6 +13,7 @@ import {
   saveTodoConfig,
   setTodoCompleted,
   setTodoRepeat,
+  setTodoWidgetHidden,
   styleTodoWidget,
   unpinTodoWidget,
   updateTodo,
@@ -845,7 +846,20 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                   <span>
                     {todo ? `${todo.title}${appears}` : 'No longer in the list'}
                     {widget.auto ? ' · automatic' : ''}
+                    {widget.hidden ? ' · hidden' : ''}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void mutate(
+                        () => setTodoWidgetHidden(widget.todoId, !widget.hidden),
+                        widget.hidden ? 'Widget shown.' : 'Widget hidden.',
+                      )
+                    }
+                    disabled={busy}
+                  >
+                    {widget.hidden ? 'Show' : 'Hide'}
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -881,7 +895,9 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
           time opens its own widget when that time arrives; a todo without one waits for Pin
           widget. Pick repeat days to make it come back on each of them, like an alarm.
           Overlapping todos each get a widget, with no count limit. A widget that opens at its
-          start time keeps animating until you hover it.
+          start time keeps animating until you hover it. Hide keeps a widget saved without
+          putting it on the desktop; a hidden widget stays hidden even when its start time
+          arrives, until you show it again.
         </p>
         <label className="todos__field">
           Opening animation

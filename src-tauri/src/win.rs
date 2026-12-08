@@ -130,7 +130,11 @@ pub fn create_clock(
 
     place_window(&window, clock);
     install_handlers(&window);
-    window.show()?;
+    // A clock the panel marked hidden still gets its window (and its timer); it just never
+    // comes on screen until its toggle is turned back on.
+    if !clock.hidden {
+        window.show()?;
+    }
     Ok(window)
 }
 
@@ -447,9 +451,21 @@ pub fn toggle_visibility(app: &AppHandle) {
         .chain(widgets.iter())
         .any(|window| window.is_visible().unwrap_or(true));
 
+    // Clocks hidden from their own settings stay hidden: Show only restores the rest.
+    let hidden: Vec<String> = app
+        .state::<SettingsState>()
+        .snapshot()
+        .clocks
+        .iter()
+        .filter(|clock| clock.hidden)
+        .map(|clock| clock.id.clone())
+        .collect();
+
     for window in &clocks {
         if visible {
             let _ = window.hide();
+        } else if hidden.iter().any(|id| id == window.label()) {
+            continue;
         } else {
             let _ = window.show();
         }

@@ -30,6 +30,8 @@ export interface ClockSettings {
   id: string;
   /** Name the user gave this clock; empty shows the clock's position instead. */
   label: string;
+  /** Hidden from the desktop without being removed; the window is only hidden, not rebuilt. */
+  hidden: boolean;
   x: number | null;
   y: number | null;
   /** Window size in logical pixels; analog keeps it square, digital hugs the readout. */

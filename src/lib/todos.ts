@@ -61,6 +61,8 @@ export interface TodoWidgetSettings {
   todoId: string;
   /** Opened by the todo's `startAt` rather than pinned by the user. */
   auto: boolean;
+  /** Hidden from the desktop by its own switch; the start-time check leaves it closed. */
+  hidden: boolean;
   /** Size factor for the whole widget (0.6–2). */
   scale: number;
   /** Opening animation for an automatically shown widget. */
@@ -265,6 +267,17 @@ export async function pinTodoWidget(todoId: string): Promise<TodosSnapshot> {
 
 export async function unpinTodoWidget(todoId: string): Promise<TodosSnapshot> {
   return run('todo_widget_unpin', { todoId });
+}
+
+/**
+ * Hides or shows one widget without removing it: its look, spot and todo stay saved, and a
+ * hidden widget is not reopened by the todo's `startAt`.
+ */
+export async function setTodoWidgetHidden(
+  todoId: string,
+  hidden: boolean,
+): Promise<TodosSnapshot> {
+  return run('todo_widget_hidden', { todoId, hidden });
 }
 
 /**

@@ -69,7 +69,19 @@ pub fn set_widgets_visible(app: &AppHandle, visible: bool) {
         // Without credentials there is no cached list to schedule against: just bring the
         // windows back, exactly as they were.
         if !app.state::<TodosState>().config().has_credentials {
+            // Widgets hidden from their own switch keep their window closed here too.
+            let hidden: Vec<String> = app
+                .state::<TodosState>()
+                .config()
+                .widgets
+                .iter()
+                .filter(|widget| widget.hidden)
+                .map(|widget| widget_label(&widget.todo_id))
+                .collect();
             for window in widget_windows(app) {
+                if hidden.iter().any(|label| label == window.label()) {
+                    continue;
+                }
                 let _ = window.show();
             }
         }
@@ -248,6 +260,9 @@ pub struct TodoWidgetSettings {
     pub todo_id: String,
     /// Opened by the todo's `startAt` instead of the user pinning it.
     pub auto: bool,
+    /// Hidden from the desktop by this widget's own switch: the entry keeps its look and its
+    /// spot, and the start-time check leaves the window closed until it is shown again.
+    pub hidden: bool,
     /// Size factor for the whole widget, `WIDGET_SCALE_MIN..=WIDGET_SCALE_MAX`.
     pub scale: f64,
     /// Opening animation: `rubberBand`, `jello` or `none`.
@@ -269,6 +284,7 @@ impl Default for TodoWidgetSettings {
         Self {
             todo_id: String::new(),
             auto: false,
+            hidden: false,
             scale: DEFAULT_WIDGET_SCALE,
             attention: DEFAULT_WIDGET_ATTENTION.to_string(),
             attention_pending: false,
@@ -1456,6 +1472,8 @@ fn reconcile_widget(app: &AppHandle) {
                 .map(|mut style| {
                     style.todo_id = todo.id.clone();
                     style.auto = true;
+                    // Reusing the last look never reuses the hidden switch: this is an arrival.
+                    style.hidden = false;
                     style
                 })
                 .unwrap_or_else(|| TodoWidgetSettings {
@@ -1490,6 +1508,16 @@ fn reconcile_widget(app: &AppHandle) {
             continue;
         };
         let label = widget_label(&widget.todo_id);
+        // A widget hidden from its own switch stays off the desktop: the start-time check must
+        // not put it back on the next tick, and showing it is the switch's job.
+        if widget.hidden {
+            if let Some(window) = app.get_webview_window(&label) {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            }
+            continue;
+        }
         if !widget_allowed(todo, &days_in(&repeats, &todo.id), now) {
             if let Some(window) = app.get_webview_window(&label) {
                 if window.is_visible().unwrap_or(false) {
@@ -1845,6 +1873,8 @@ pub fn todo_widget_pin(app: AppHandle, todo_id: String) -> Result<TodosSnapshot,
     let widget = match existing {
         Some(mut widget) => {
             widget.auto = false;
+            // Pinning is an explicit "put it on the desktop", so it also lifts a hide.
+            widget.hidden = false;
             widget
         }
         None => {
@@ -1852,6 +1882,7 @@ pub fn todo_widget_pin(app: AppHandle, todo_id: String) -> Result<TodosSnapshot,
             let mut widget = current.last_widget.unwrap_or_default();
             widget.todo_id = todo_id.clone();
             widget.auto = false;
+            widget.hidden = false;
             // A pin that opens when its start time arrives gets the same arrival animation.
             widget.attention_pending = !started && widget.attention != "none";
             cascade_widget(&mut widget, taken);
@@ -1933,6 +1964,81 @@ pub fn todo_widget_unpin(app: AppHandle, todo_id: String) -> TodosSnapshot {
     persist(&app, &state.config());
     broadcast(&app);
     state.snapshot()
+}
+
+/// Hides or shows one widget without removing it. The entry stays in `todos.json` with its
+/// look and its spot, and the start-time check never reopens a hidden widget.
+#[tauri::command]
+pub fn todo_widget_hidden(
+    app: AppHandle,
+    todo_id: String,
+    hidden: bool,
+) -> Result<TodosSnapshot, TodoError> {
+    if !valid_todo_id(&todo_id) {
+        return Err(TodoError::validation("That todo id is not valid."));
+    }
+    let state = app.state::<TodosState>();
+    if !state
+        .config()
+        .widgets
+        .iter()
+        .any(|widget| widget.todo_id == todo_id)
+    {
+        return Err(TodoError::not_found(
+            "That todo widget is not on the desktop.",
+        ));
+    }
+    state.edit_config(|config| {
+        if let Some(widget) = config
+            .widgets
+            .iter_mut()
+            .find(|widget| widget.todo_id == todo_id)
+        {
+            widget.hidden = hidden;
+        }
+    });
+    persist(&app, &state.config());
+
+    let label = widget_label(&todo_id);
+    if hidden {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.hide();
+        }
+    } else {
+        // Showing obeys the same rules as the start-time check: a widget whose start is still
+        // ahead, or a desktop hidden from the tray, waits instead of appearing.
+        let config = state.config();
+        let allowed = state
+            .list()
+            .iter()
+            .find(|todo| todo.id == todo_id)
+            .is_none_or(|todo| {
+                widget_allowed(todo, &days_in(&config.repeats, &todo_id), Utc::now())
+            });
+        if allowed && desktop_visible() {
+            match app.get_webview_window(&label) {
+                Some(window) => {
+                    let _ = window.show();
+                }
+                None => {
+                    if let Some(widget) = config
+                        .widgets
+                        .iter()
+                        .find(|widget| widget.todo_id == todo_id)
+                    {
+                        if let Err(error) = create_widget_window(&app, widget) {
+                            eprintln!(
+                                "flock: could not open the todo widget for {todo_id}: {error}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    broadcast(&app);
+    Ok(state.snapshot())
 }
 
 #[tauri::command]
@@ -2068,6 +2174,10 @@ pub fn todo_widget_attention(app: AppHandle, todo_id: String) -> TodosSnapshot {
 pub fn restore_widgets(app: &AppHandle) -> tauri::Result<()> {
     let config = app.state::<TodosState>().config();
     for widget in &config.widgets {
+        // A hidden widget keeps its saved slot and look without a window; its switch opens it.
+        if widget.hidden {
+            continue;
+        }
         if app
             .get_webview_window(&widget_label(&widget.todo_id))
             .is_some()
@@ -2181,8 +2291,9 @@ fn create_widget_window(
 
     place_widget(&window, widget);
     install_widget_handlers(&window);
-    // A hidden desktop keeps the new window hidden too; it shows with the next tray toggle.
-    if desktop_visible() {
+    // A hidden desktop (or a widget hidden from its own switch) keeps the new window hidden
+    // too; it shows with the next tray toggle or its switch.
+    if desktop_visible() && !widget.hidden {
         window.show()?;
     }
     Ok(window)

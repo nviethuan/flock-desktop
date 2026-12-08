@@ -38,6 +38,7 @@ pub fn run() {
             todos::todos_delete,
             todos::todo_widget_pin,
             todos::todo_widget_unpin,
+            todos::todo_widget_hidden,
             todos::todo_widget_style,
             todos::todo_set_repeat,
             todos::todo_widget_attention,

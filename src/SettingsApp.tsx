@@ -180,7 +180,8 @@ function clockSummary(clock: ClockSettings, zones: readonly TimeZone[]): string 
     clock.displayMode === 'analog'
       ? (BUILTIN_SKINS.find((skin) => skin.key === clock.skinPath)?.label ?? fileName(clock.skinPath))
       : clock.digitalFormat.trim() || DEFAULT_FORMAT;
-  return `Analog · ${look} · ${zone}`;
+  const summary = `Analog · ${look} · ${zone}`;
+  return clock.hidden ? `Hidden · ${summary}` : summary;
 }
 
 /** The name the panel shows: the user's own label, or the clock's place in the list. */
@@ -599,6 +600,27 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                     : isDigital
                       ? 'The readout shows this clock’s time zone in a format you write.'
                       : 'This window counts down; the timer controls are right below.'}
+                </p>
+              </section>
+
+              <section className="settings__section">
+                <h2>On the desktop</h2>
+                <div className="settings__toggles">
+                  <label className="settings__toggle">
+                    <input
+                      type="checkbox"
+                      checked={!clock.hidden}
+                      onChange={(event) =>
+                        void updateClockSettings(clock.id, { hidden: !event.target.checked })
+                      }
+                    />
+                    Show this clock
+                  </label>
+                </div>
+                <p className="settings__hint">
+                  A hidden clock keeps its look, its position and its countdown; it just stops
+                  showing on the desktop, and this switch brings it back. The tray’s
+                  “Show clocks” also leaves hidden clocks hidden.
                 </p>
               </section>
 

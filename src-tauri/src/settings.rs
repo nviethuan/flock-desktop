@@ -139,6 +139,9 @@ pub struct Clock {
     pub id: String,
     /// Name the user gave this clock; empty falls back to `Clock <n>` in the panel.
     pub label: String,
+    /// Hidden from the desktop without being removed: the window exists but is not shown,
+    /// so its look, bounds and timer all survive and Show brings it straight back.
+    pub hidden: bool,
     /// Outer window position in physical pixels.
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -192,6 +195,7 @@ impl Default for Clock {
         Self {
             id: String::new(),
             label: String::new(),
+            hidden: false,
             x: None,
             y: None,
             width: None,
@@ -317,6 +321,7 @@ impl SettingsPatch {
 #[serde(rename_all = "camelCase", default)]
 pub struct ClockPatch {
     pub label: Option<String>,
+    pub hidden: Option<bool>,
     pub skin_path: Option<String>,
     pub time_zone: Option<String>,
     /// Analog only: the square window side, which is also the size of the face.
@@ -346,6 +351,9 @@ impl ClockPatch {
     fn apply(self, clock: &mut Clock) {
         if let Some(value) = self.label {
             clock.label = value;
+        }
+        if let Some(value) = self.hidden {
+            clock.hidden = value;
         }
         if let Some(value) = self.skin_path {
             clock.skin_path = value;
@@ -764,6 +772,18 @@ fn apply_clock_patch_inner(
         if before.id != after.id {
             continue;
         }
+        // Hidden is a window state, not a look: the webview stays alive, so showing the
+        // clock again needs no rebuild and keeps its position, size and countdown.
+        if before.hidden != after.hidden {
+            if let Some(window) = app.get_webview_window(&after.id) {
+                let _ = if after.hidden {
+                    window.hide()
+                } else {
+                    window.show()
+                };
+                let _ = app.emit_to(window.label(), VISIBILITY_CHANGED, !after.hidden);
+            }
+        }
         let mode_changed = before.display_mode != after.display_mode;
         let size_changed = after.display_mode == DisplayMode::Analog
             && (before.width != after.width || before.height != after.height);
@@ -798,8 +818,10 @@ pub fn add_clock(app: AppHandle) -> Result<Settings, String> {
         .cloned()
         .unwrap_or_else(|| Clock::new(String::new()));
     clock.id = next_clock_id(&ids);
-    // The copy carries the last clock's look, never its name: the new clock is its own.
+    // The copy carries the last clock's look, never its name or its hidden state: the new
+    // clock is its own and has to be visible, or the panel would add an invisible window.
     clock.label.clear();
+    clock.hidden = false;
     clock.x = None;
     clock.y = None;
     if let Some((x, y)) = win::cascade_position(&app, current.clocks.last()) {
