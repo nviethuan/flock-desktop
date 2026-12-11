@@ -20,6 +20,7 @@ import {
   todoProgress,
   unpinTodoWidget,
   withRepeatTiming,
+  workTimeRemainingMs,
 } from '../lib/todos';
 import type { Todo } from '../lib/todos';
 
@@ -205,7 +206,12 @@ export default function TodoWidget() {
 
   // A loop counts down to its current occurrence, not to the first one that already passed.
   const shown = withRepeatTiming(todo, days, now);
-  const remaining = remainingMs(shown, now);
+  // Work time counts only the working hours between now and the deadline; off counts them all.
+  const dueMs = shown.dueAt ? Date.parse(shown.dueAt) : NaN;
+  const remaining =
+    (Number.isFinite(dueMs)
+      ? workTimeRemainingMs(now, dueMs, snapshot.config.workTime)
+      : null) ?? remainingMs(shown, now);
   // A loop's tick only finishes the occurrence on screen (Rust reopens the widget on the next
   // selected day), so a loop counts down again instead of staying DONE.
   const done = todo.isCompleted && days.length === 0;
@@ -215,8 +221,13 @@ export default function TodoWidget() {
   // a todo that runs once) keeps counting up past its deadline, where that is the point.
   const next =
     days.length > 0 && !todo.durationSeconds ? nextOccurrenceMs(shown, days, now) : null;
-  const overdue = !done && next === null && remaining !== null && remaining < 0;
-  const progress = done || next !== null ? null : todoProgress(shown, now);
+  // The wall clock decides Overdue, not the sign: Work time can leave no working hour between
+  // the deadline and now, and that is still overdue.
+  const overdue =
+    !done && next === null && Number.isFinite(dueMs) && dueMs <= now;
+  // The bar follows the same clock as the number: Work time makes both count working hours.
+  const progress =
+    done || next !== null ? null : todoProgress(shown, now, snapshot.config.workTime);
 
   const countdown = done
     ? 'DONE'

@@ -1113,6 +1113,22 @@ body.window--settings {
   cursor: not-allowed;
 }
 
+.todos__workTime {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.todos__workTimeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.todos__workTimeRow .todos__field {
+  flex: 1 1 120px;
+}
+
 .todos__bar {
   display: flex;
   align-items: center;

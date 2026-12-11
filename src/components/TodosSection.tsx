@@ -4,6 +4,7 @@ import { DIGITAL_COLORS, digitalColorLabel } from '../lib/colors';
 import {
   createTodo,
   DEFAULT_WIDGET_STYLE,
+  DEFAULT_WORK_TIME,
   deleteTodo,
   describeTodoError,
   hasStarted,
@@ -14,6 +15,8 @@ import {
   setTodoCompleted,
   setTodoRepeat,
   setTodoWidgetHidden,
+  setTodoWorkTime,
+  workTimeProblem,
   styleTodoWidget,
   unpinTodoWidget,
   updateTodo,
@@ -26,6 +29,7 @@ import type {
   TodosSnapshot,
   TodoWidgetAttention,
   TodoWidgetStyle,
+  TodoWorkTime,
 } from '../lib/todos';
 
 /** `YYYY-MM-DDTHH:mm` in the user's zone, which is what `datetime-local` expects. */
@@ -442,6 +446,14 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
   const widgetScaleValue = widgetStyle.scale;
   const [widgetScale, setWidgetScale] = useState(widgetScaleValue);
 
+  // The working hours share their state too: a change anywhere reaches every widget.
+  const workTime = config.workTime ?? DEFAULT_WORK_TIME;
+  const [workStart, setWorkStart] = useState(workTime.start);
+  const [workEnd, setWorkEnd] = useState(workTime.end);
+  const [workDays, setWorkDays] = useState(workTime.days);
+  // A saved snapshot hands over a new array every time, so the days are watched by value.
+  const workDaysKey = workTime.days.join(',');
+
   const [refreshKey, setRefreshKey] = useState(0);
 
   // The saved URL arrives with the first snapshot, and changes after a save elsewhere.
@@ -453,6 +465,19 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
   useEffect(() => {
     setWidgetScale(widgetScaleValue);
   }, [widgetScaleValue]);
+
+  // A saved work time arrives with the snapshot: keep the inputs in step with it.
+  useEffect(() => {
+    setWorkStart(workTime.start);
+  }, [workTime.start]);
+
+  useEffect(() => {
+    setWorkEnd(workTime.end);
+  }, [workTime.end]);
+
+  useEffect(() => {
+    setWorkDays(workDaysKey ? workDaysKey.split(',').map(Number) : []);
+  }, [workDaysKey]);
 
   // Dragging the slider fires on every pixel; one style write is enough per pause.
   useEffect(() => {
@@ -504,6 +529,22 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
   };
 
   const refresh = (): void => setRefreshKey((key) => key + 1);
+
+  const saveWorkTime = (patch: Partial<TodoWorkTime>): void => {
+    void mutate(() => setTodoWorkTime({ ...workTime, ...patch }));
+  };
+
+  // A window with no hours, or no day to count them on, leaves the widget on the whole day.
+  // Keep the typed choice, warn, and refuse to save it.
+  const workTimeWarning = workTime.enabled
+    ? workTimeProblem({ ...workTime, start: workStart, end: workEnd, days: workDays })
+    : null;
+
+  const saveWorkWindow = (patch: Partial<TodoWorkTime>): void => {
+    const draft = { ...workTime, start: workStart, end: workEnd, days: workDays, ...patch };
+    if (workTimeProblem(draft)) return;
+    saveWorkTime(patch);
+  };
 
   const saveConnection = async (): Promise<void> => {
     const wasConfigured = config.hasCredentials;
@@ -631,6 +672,91 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
 
       {config.hasCredentials ? (
         <>
+          <div className="todos__workTime">
+            <label className="settings__toggle">
+              <input
+                type="checkbox"
+                checked={workTime.enabled}
+                disabled={busy}
+                onChange={(event) => saveWorkTime({ enabled: event.target.checked })}
+              />
+              Count work time only
+            </label>
+            {workTime.enabled ? (
+              <>
+                <div className="todos__workTimeRow">
+                  <label className="todos__field">
+                    From
+                    <input
+                      className="settings__input"
+                      type="time"
+                      value={workStart}
+                      disabled={busy}
+                      onChange={(event) => setWorkStart(event.target.value)}
+                      onBlur={() => {
+                        if (workStart && workStart !== workTime.start) saveWorkWindow({ start: workStart });
+                      }}
+                    />
+                  </label>
+                  <label className="todos__field">
+                    To
+                    <input
+                      className="settings__input"
+                      type="time"
+                      value={workEnd}
+                      disabled={busy}
+                      onChange={(event) => setWorkEnd(event.target.value)}
+                      onBlur={() => {
+                        if (workEnd && workEnd !== workTime.end) saveWorkWindow({ end: workEnd });
+                      }}
+                    />
+                  </label>
+                </div>
+                {workTimeWarning ? (
+                  <p className="settings__warning" role="alert">
+                    {workTimeWarning}
+                  </p>
+                ) : null}
+                <div className="todos__repeat" role="group" aria-label="Work days">
+                  {WEEKDAYS.map((day) => {
+                    const on = workDays.includes(day.value);
+                    return (
+                      <button
+                        key={day.value}
+                        type="button"
+                        className={
+                          on ? 'todos__repeatChip todos__repeatChip--on' : 'todos__repeatChip'
+                        }
+                        aria-pressed={on}
+                        disabled={busy}
+                        onClick={() => {
+                          const days = on
+                            ? workDays.filter((value) => value !== day.value)
+                            : [...workDays, day.value];
+                          // The chip follows the click even when the save is refused, so the
+                          // warning and the chips tell the same story.
+                          setWorkDays(days);
+                          saveWorkWindow({ days });
+                        }}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="settings__hint">
+                  The widget counts only the hours between From and To on these days, so a todo
+                  that runs overnight or over a weekend skips that time. The widget also leaves
+                  the desktop outside these hours and comes back when the working day starts.
+                </p>
+              </>
+            ) : (
+              <p className="settings__hint">
+                The widget counts every hour. Turn this on to count only your working hours.
+              </p>
+            )}
+          </div>
+
           <div className="todos__bar">
             <span className="todos__count">
               {loading

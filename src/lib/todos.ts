@@ -95,6 +95,28 @@ export const DEFAULT_WIDGET_STYLE: TodoWidgetStyle = {
   backdrop: true,
 };
 
+/**
+ * The working hours a countdown counts in: off means every hour of every day counts.
+ * Mirrors `TodoWorkTime` in `src-tauri/src/todos.rs`.
+ */
+export interface TodoWorkTime {
+  enabled: boolean;
+  /** Local `HH:MM` the working day starts. */
+  start: string;
+  /** Local `HH:MM` the working day ends. */
+  end: string;
+  /** Local weekdays that count, `0` = Sunday … `6` = Saturday. */
+  days: number[];
+}
+
+/** Shown before the first choice is saved; mirrors `TodoWorkTime::default()` in Rust. */
+export const DEFAULT_WORK_TIME: TodoWorkTime = {
+  enabled: false,
+  start: '08:00',
+  end: '17:00',
+  days: [1, 2, 3, 4, 5],
+};
+
 /** A todo that comes back on the same local weekdays, like an alarm. */
 export interface TodoRepeat {
   todoId: string;
@@ -113,6 +135,8 @@ export interface TodoConfig {
   lastWidget: TodoWidgetSettings | null;
   /** Weekday loops; a todo without an entry runs once. */
   repeats: TodoRepeat[];
+  /** The working hours the countdown counts in, when the user turns it on. */
+  workTime: TodoWorkTime;
 }
 
 export interface TodosSnapshot {
@@ -165,6 +189,7 @@ const EMPTY: TodosSnapshot = {
     widgets: [],
     lastWidget: null,
     repeats: [],
+    workTime: DEFAULT_WORK_TIME,
   },
   todos: [],
 };
@@ -286,6 +311,11 @@ export async function setTodoWidgetHidden(
  */
 export async function setTodoRepeat(todoId: string, days: number[]): Promise<TodosSnapshot> {
   return run('todo_set_repeat', { todoId, days });
+}
+
+/** Saves the Work time switch, its hours and its weekdays. */
+export async function setTodoWorkTime(workTime: TodoWorkTime): Promise<TodosSnapshot> {
+  return run('todos_set_work_time', { workTime });
 }
 
 export async function styleTodoWidget(patch: TodoWidgetPatch): Promise<TodosSnapshot> {
@@ -438,6 +468,111 @@ export function remainingMs(todo: Todo, now = Date.now()): number | null {
   return Number.isFinite(due) ? due - now : null;
 }
 
+/** Minutes after local midnight for an `HH:MM` value, or `null` when it is not one. */
+function clockMinutes(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** `day`'s local time of day in milliseconds. */
+function atLocalMinutes(day: Date, minutes: number): number {
+  const at = new Date(day);
+  at.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+  return at.getTime();
+}
+
+/**
+ * Why the working hours cannot be used, or `null` when they can. A window that ends before it
+ * starts holds no hours, and the widget would quietly fall back to the whole day.
+ */
+export function workTimeProblem(workTime: TodoWorkTime): string | null {
+  if (!workTime.enabled) return null;
+  const from = clockMinutes(workTime.start);
+  const to = clockMinutes(workTime.end);
+  if (from === null || to === null) return 'Set both work time hours as HH:MM.';
+  if (from >= to) return 'The work time must end after it starts.';
+  if (workTime.days.length === 0) return 'Pick at least one work day.';
+  return null;
+}
+
+/**
+ * The moment `span` milliseconds of working time before `due`. A todo that only has a duration
+ * gets a start the working hours can be measured from. `null` when the window is unusable.
+ */
+export function workTimeStartBefore(
+  due: number,
+  span: number,
+  workTime: TodoWorkTime,
+): number | null {
+  if (span <= 0) return due;
+  const from = clockMinutes(workTime.start);
+  const to = clockMinutes(workTime.end);
+  if (from === null || to === null || to <= from || workTime.days.length === 0) return null;
+  const day = new Date(due);
+  day.setHours(0, 0, 0, 0);
+  let left = span;
+  // One day at a time, backwards: a long span walks back over every working day it covers.
+  for (let offset = 0; offset <= 366; offset += 1) {
+    const today = new Date(day);
+    today.setDate(today.getDate() - offset);
+    if (!workTime.days.includes(today.getDay())) continue;
+    const windowStart = atLocalMinutes(today, from);
+    const windowEnd = Math.min(atLocalMinutes(today, to), due);
+    const length = Math.max(0, windowEnd - windowStart);
+    if (length <= 0) continue;
+    if (length >= left) return windowEnd - left;
+    left -= length;
+  }
+  return null;
+}
+
+/** Working milliseconds between `from` and `to`, which must be in order. One day at a time. */
+function workingBetween(
+  from: number,
+  to: number,
+  startMinutes: number,
+  endMinutes: number,
+  days: number[],
+): number {
+  const day = new Date(from);
+  day.setHours(0, 0, 0, 0);
+  let total = 0;
+  for (let offset = 0; offset <= 366; offset += 1) {
+    const today = new Date(day);
+    today.setDate(today.getDate() + offset);
+    if (today.getTime() > to) break;
+    if (!days.includes(today.getDay())) continue;
+    const windowStart = atLocalMinutes(today, startMinutes);
+    const windowEnd = atLocalMinutes(today, endMinutes);
+    total += Math.max(0, Math.min(windowEnd, to) - Math.max(windowStart, from));
+  }
+  return total;
+}
+
+/**
+ * Milliseconds in the working hours between `now` and `due`, or `null` when Work time is off
+ * and the caller counts the wall clock instead. Only the hours inside an on-day window count,
+ * so a todo that spans a night or a weekend counts just the hours the user works. A deadline
+ * already gone counts back over the working hours it passed, so a negative number still pairs
+ * with the progress bar standing at its end.
+ */
+export function workTimeRemainingMs(
+  now: number,
+  due: number,
+  workTime: TodoWorkTime | undefined,
+): number | null {
+  if (!workTime?.enabled || workTime.days.length === 0) return null;
+  const from = clockMinutes(workTime.start);
+  const to = clockMinutes(workTime.end);
+  if (from === null || to === null || to <= from) return null;
+  if (due <= now) return -workingBetween(due, now, from, to, workTime.days);
+  return workingBetween(now, due, from, to, workTime.days);
+}
+
 /** `HH:MM:SS`, or `Nd HH:MM:SS` for deadlines more than a day away. */
 export function formatRemaining(ms: number): string {
   const total = Math.max(0, Math.floor(Math.abs(ms) / 1000));
@@ -450,10 +585,35 @@ export function formatRemaining(ms: number): string {
   return days > 0 ? `${days}d ${clock}` : clock;
 }
 
-/** 0-100 for the widget progress bar, or `null` when the todo has no duration to measure. */
-export function todoProgress(todo: Todo, now = Date.now()): number | null {
+/**
+ * 0-100 for the widget progress bar, or `null` when the todo has no duration to measure.
+ * With Work time on, the bar spans the working hours the todo runs through, so it matches the
+ * countdown above it; the working hours still left take the place of the wall-clock ones.
+ */
+export function todoProgress(
+  todo: Todo,
+  now = Date.now(),
+  workTime?: TodoWorkTime,
+): number | null {
   const remaining = remainingMs(todo, now);
   if (remaining === null) return null;
+  if (workTime?.enabled) {
+    const due = Date.parse(todo.dueAt as string);
+    const duration = todo.durationSeconds;
+    // A todo without a start time still has a span: its duration reaches back from the
+    // deadline, so the bar counts the same working hours as the number above it.
+    const start =
+      startAtMs(todo) ??
+      (duration && duration > 0 ? workTimeStartBefore(due, duration * 1000, workTime) : null);
+    const total =
+      start === null ? null : Math.abs(workTimeRemainingMs(start, due, workTime) ?? 0) || null;
+    const left = workTimeRemainingMs(now, due, workTime);
+    // No working hours at all in the todo's span: there is nothing to put on a bar.
+    if (total !== null && left !== null && total > 0) {
+      const progress = 1 - left / total;
+      return Math.min(1, Math.max(0, progress)) * 100;
+    }
+  }
   const total = todo.durationSeconds;
   if (!total || total <= 0) return null;
   const progress = 1 - remaining / (total * 1000);

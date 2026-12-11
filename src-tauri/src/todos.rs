@@ -22,7 +22,8 @@ use std::{
 };
 
 use chrono::{
-    DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc,
+    DateTime, Datelike, Days, Local, LocalResult, NaiveDate, NaiveTime, SecondsFormat, TimeZone,
+    Utc,
 };
 use keyring::Entry;
 use reqwest::{Client, Method};
@@ -41,6 +42,10 @@ pub const CONFIG_FILE: &str = "todos.json";
 const CONFIG_KEY: &str = "todos";
 
 pub const DEFAULT_API_URL: &str = "https://www.huannguyen.blog/api/todos";
+
+/// A standard office day, used until the user saves their own hours.
+const DEFAULT_WORK_TIME_START: &str = "08:00";
+const DEFAULT_WORK_TIME_END: &str = "17:00";
 
 /// Sent whenever the connection, the list or the widget changes.
 pub const TODOS_CHANGED: &str = "todos://changed";
@@ -316,6 +321,30 @@ impl Default for TodoRepeat {
     }
 }
 
+/// The working hours the widget counts in: off means every hour of every day counts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TodoWorkTime {
+    pub enabled: bool,
+    /// Local `HH:MM` the working day starts.
+    pub start: String,
+    /// Local `HH:MM` the working day ends.
+    pub end: String,
+    /// Local weekdays that count, `0` = Sunday … `6` = Saturday.
+    pub days: Vec<u8>,
+}
+
+impl Default for TodoWorkTime {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: DEFAULT_WORK_TIME_START.to_string(),
+            end: DEFAULT_WORK_TIME_END.to_string(),
+            days: vec![1, 2, 3, 4, 5],
+        }
+    }
+}
+
 /// A repeating todo's widget the user removed: only that occurrence stays closed, and the
 /// next weekday opens it again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -354,6 +383,8 @@ pub struct TodoConfig {
     pub auto_dismissed: Vec<String>,
     /// Weekday loops, one entry per repeating todo; no entry means “once”.
     pub repeats: Vec<TodoRepeat>,
+    /// The working hours a countdown counts in, when the user turns it on.
+    pub work_time: TodoWorkTime,
     /// Widgets of repeating todos the user removed, for that occurrence only.
     pub repeat_dismissed: Vec<RepeatDismissal>,
     /// `true` once the saved widget spots are the card's corner instead of the window origin.
@@ -372,6 +403,7 @@ impl Default for TodoConfig {
             last_widget: None,
             auto_dismissed: Vec::new(),
             repeats: Vec::new(),
+            work_time: TodoWorkTime::default(),
             repeat_dismissed: Vec::new(),
             card_origins: false,
         }
@@ -700,6 +732,7 @@ fn normalize(config: &mut TodoConfig) {
         entry.days.dedup();
         valid_todo_id(&entry.todo_id) && !entry.days.is_empty() && seen_repeats.insert(entry.todo_id.clone())
     });
+    normalize_work_time(&mut config.work_time);
     let mut seen_dismissals = HashSet::new();
     config.repeat_dismissed.retain(|entry| {
         DateTime::parse_from_rfc3339(&entry.occurrence).is_ok()
@@ -732,6 +765,25 @@ fn normalize(config: &mut TodoConfig) {
     if let Some(last) = config.widgets.first() {
         config.last_widget = Some(last.clone());
     }
+}
+
+/// Keeps the Work time window readable: `HH:MM` bounds and weekdays `0..=6`.
+fn normalize_work_time(work_time: &mut TodoWorkTime) {
+    work_time.start = valid_clock(&work_time.start)
+        .unwrap_or_else(|| DEFAULT_WORK_TIME_START.to_string());
+    work_time.end =
+        valid_clock(&work_time.end).unwrap_or_else(|| DEFAULT_WORK_TIME_END.to_string());
+    work_time.days.retain(|day| *day < 7);
+    work_time.days.sort_unstable();
+    work_time.days.dedup();
+}
+
+/// The value unchanged when it is a local `HH:MM` clock time.
+fn valid_clock(value: &str) -> Option<String> {
+    let value = value.trim();
+    NaiveTime::parse_from_str(value, "%H:%M")
+        .ok()
+        .map(|_| value.to_string())
 }
 
 fn normalize_widget(widget: &mut TodoWidgetSettings) {
@@ -958,14 +1010,66 @@ fn next_occurrence(todo: &Todo, days: &[u8], now: DateTime<Utc>) -> Option<DateT
     earliest
 }
 
+/// The saved hours as times, or `None` when Work time is off or its window is unusable.
+fn work_window(work_time: &TodoWorkTime) -> Option<(NaiveTime, NaiveTime)> {
+    if !work_time.enabled || work_time.days.is_empty() {
+        return None;
+    }
+    let from = NaiveTime::parse_from_str(work_time.start.trim(), "%H:%M").ok()?;
+    let to = NaiveTime::parse_from_str(work_time.end.trim(), "%H:%M").ok()?;
+    (from < to).then_some((from, to))
+}
+
+/// Whether the local clock is inside the saved working hours. Work time off means always in.
+fn work_time_open(work_time: &TodoWorkTime, now: DateTime<Utc>) -> bool {
+    let Some((from, to)) = work_window(work_time) else {
+        return true;
+    };
+    let local = now.with_timezone(&Local);
+    let weekday = local.weekday().num_days_from_sunday() as u8;
+    work_time.days.contains(&weekday) && local.time() >= from && local.time() < to
+}
+
+/// The next moment the working hours open or close, so the watcher hides and shows the
+/// widgets on time instead of on the next minute tick.
+fn next_work_boundary(work_time: &TodoWorkTime, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let (from, to) = work_window(work_time)?;
+    let today = now.with_timezone(&Local).date_naive();
+    let mut next: Option<DateTime<Utc>> = None;
+    for offset in 0..8 {
+        let date = today + Days::new(offset);
+        if !work_time
+            .days
+            .contains(&(date.weekday().num_days_from_sunday() as u8))
+        {
+            continue;
+        }
+        for time in [from, to] {
+            let Some(at) = local_moment(date, time) else {
+                continue;
+            };
+            if at > now && next.is_none_or(|first| at < first) {
+                next = Some(at);
+            }
+        }
+    }
+    next
+}
+
 /// How long the watcher may sleep before the next todo is due, so a loop or a `startAt`
 /// opens on time instead of on the next minute tick. Capped at `START_CHECK_INTERVAL`, so a
 /// dismissal or an edit is still picked up as quickly as before.
-fn next_check_delay(list: &[Todo], repeats: &[TodoRepeat], now: DateTime<Utc>) -> Duration {
+fn next_check_delay(
+    list: &[Todo],
+    repeats: &[TodoRepeat],
+    work_time: &TodoWorkTime,
+    now: DateTime<Utc>,
+) -> Duration {
     let next = list
         .iter()
         .filter(|todo| !todo.is_completed)
         .filter_map(|todo| next_occurrence(todo, &days_in(repeats, &todo.id), now))
+        .chain(next_work_boundary(work_time, now))
         .min();
     match next {
         Some(at) => {
@@ -1518,6 +1622,16 @@ fn reconcile_widget(app: &AppHandle) {
             }
             continue;
         }
+        // Work time keeps the widget off the desktop outside the working hours. The saved
+        // hidden switch is untouched: the next working day puts the widget back.
+        if !work_time_open(&config.work_time, now) {
+            if let Some(window) = app.get_webview_window(&label) {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            }
+            continue;
+        }
         if !widget_allowed(todo, &days_in(&repeats, &todo.id), now) {
             if let Some(window) = app.get_webview_window(&label) {
                 if window.is_visible().unwrap_or(false) {
@@ -1588,7 +1702,7 @@ pub fn start_watcher(app: &AppHandle) {
             let state = handle.state::<TodosState>();
             if state.config().has_credentials && state.list_loaded() {
                 let config = state.config();
-                next_check_delay(&state.list(), &config.repeats, Utc::now())
+                next_check_delay(&state.list(), &config.repeats, &config.work_time, Utc::now())
             } else {
                 START_CHECK_INTERVAL
             }
@@ -2015,7 +2129,7 @@ pub fn todo_widget_hidden(
             .is_none_or(|todo| {
                 widget_allowed(todo, &days_in(&config.repeats, &todo_id), Utc::now())
             });
-        if allowed && desktop_visible() {
+        if allowed && desktop_visible() && work_time_open(&config.work_time, Utc::now()) {
             match app.get_webview_window(&label) {
                 Some(window) => {
                     let _ = window.show();
@@ -2146,6 +2260,45 @@ pub fn todo_set_repeat(
     Ok(state.snapshot())
 }
 
+/// Saves the Work time switch, its hours and its weekdays; every widget repaints from it.
+/// A window that ends before it starts is refused, so the countdown never falls back to the
+/// whole day without the panel saying why.
+#[tauri::command]
+pub fn todos_set_work_time(
+    app: AppHandle,
+    mut work_time: TodoWorkTime,
+) -> Result<TodosSnapshot, TodoError> {
+    // A weekday that does not exist is dropped here, so the day check sees what is stored.
+    work_time.days.retain(|day| *day < 7);
+    if work_time.enabled {
+        let from = NaiveTime::parse_from_str(work_time.start.trim(), "%H:%M");
+        let to = NaiveTime::parse_from_str(work_time.end.trim(), "%H:%M");
+        match (from, to) {
+            (Ok(from), Ok(to)) if from < to => {}
+            (Ok(_), Ok(_)) => {
+                return Err(TodoError::validation({
+                    "The work time must end after it starts."
+                }))
+            }
+            _ => {
+                return Err(TodoError::validation({
+                    "Set both work time hours as HH:MM."
+                }))
+            }
+        }
+        if work_time.days.is_empty() {
+            return Err(TodoError::validation("Pick at least one work day."));
+        }
+    }
+    let state = app.state::<TodosState>();
+    state.edit_config(|config| config.work_time = work_time);
+    persist(&app, &state.config());
+    // The new hours decide at once whether the widgets belong on the desktop.
+    reconcile_widget(&app);
+    broadcast(&app);
+    Ok(state.snapshot())
+}
+
 /// Stops the opening animation of one widget once the user has hovered it.
 #[tauri::command]
 pub fn todo_widget_attention(app: AppHandle, todo_id: String) -> TodosSnapshot {
@@ -2173,6 +2326,10 @@ pub fn todo_widget_attention(app: AppHandle, todo_id: String) -> TodosSnapshot {
 /// Re-creates every saved widget on launch, so they are part of the desktop again.
 pub fn restore_widgets(app: &AppHandle) -> tauri::Result<()> {
     let config = app.state::<TodosState>().config();
+    // Outside the working hours the widgets wait: the watcher opens them when the day starts.
+    if !work_time_open(&config.work_time, Utc::now()) {
+        return Ok(());
+    }
     for widget in &config.widgets {
         // A hidden widget keeps its saved slot and look without a window; its switch opens it.
         if widget.hidden {

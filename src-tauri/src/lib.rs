@@ -41,6 +41,7 @@ pub fn run() {
             todos::todo_widget_hidden,
             todos::todo_widget_style,
             todos::todo_set_repeat,
+            todos::todos_set_work_time,
             todos::todo_widget_attention,
             sound::alert_sounds,
             sound::play_alert_sound,
