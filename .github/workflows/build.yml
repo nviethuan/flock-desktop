@@ -126,6 +126,11 @@ jobs:
           # replacing this key makes every installed copy refuse future updates.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # macOS only. "-" makes Tauri ad-hoc sign Flock.app while bundling, before it
+          # writes the .dmg and the updater archive. Without an identity Tauri signs
+          # nothing, and the linker's own signature is not a valid bundle signature: a
+          # downloaded app then reads as damaged instead of as an unidentified developer.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: |
           set -euo pipefail
           if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
