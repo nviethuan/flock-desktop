@@ -601,6 +601,11 @@ body.window--settings {
   grid-template-columns: repeat(3, 1fr);
 }
 
+/* App + the four opacity steps, so every widget can fade on its own. */
+.segmented--opacity {
+  grid-template-columns: repeat(5, 1fr);
+}
+
 .segmented button {
   padding: 7px 10px;
   border: 0;
@@ -736,6 +741,23 @@ body.window--settings {
 
 .swatches__option[aria-pressed='true'] {
   box-shadow: var(--panel-swatch-ring);
+}
+
+.settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  color: var(--panel-text-2);
+  font-size: 12px;
+}
+
+/* The same note the tray shows: what "App" is at the moment. */
+.settings__note {
+  display: block;
+  color: var(--panel-text-3);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .settings__toggles {
@@ -1313,6 +1335,13 @@ body.window--settings {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.todos__widgetOpacity {
+  flex: none;
+  width: auto;
+  padding: 4px 6px;
+  font-size: 11px;
 }
 
 .todos__unpin {

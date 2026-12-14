@@ -185,7 +185,9 @@ setup and the full flow.
 - **The old single-clock store is migrated on load.** A `settings.json` without a `clocks`
   array is parsed as the flat `{ x, y, skinPath, displayMode, … }` shape and becomes one
   `clock-1`; the app-wide switches (`opacity`, always-on-top, click-through, smooth, launch
-  at login) stay global, because the tray drives them for the whole app.
+  at login) stay global, because the tray drives them for the whole app. `opacity` is the
+  default for every clock and todo widget; one with an opacity of its own keeps that value
+  when the tray changes the app-wide one.
 - **macOS hides the Dock icon by default.** The app runs as an accessory
   (`ActivationPolicy::Accessory`), so it has no Dock icon, no Cmd-Tab entry and no app menu —
   a desktop clock has no documents to switch between, and the tray item is the entry point.
@@ -280,7 +282,9 @@ not write a line every minute.
   `x-api-secret`. The Application needs the `todos:read/create/update/delete` policies and
   an explicit `delegateUsn`; no request carries a user id and ownership is derived server-side.
 - **Where config lives:** `todos.json` (via `tauri-plugin-store`) holds the API URL, a masked
-  key hint, `hasCredentials` and every widget's position/look. It is separate from the clock
+  key hint, `hasCredentials` and every widget's position/look, including its own opacity. A
+  widget saved before that field existed is read back at 100%, which is what it showed; only
+  a widget created later starts on the app-wide value. It is separate from the clock
   `settings.json`; no todo field or credential ever enters the clock snapshot.
 - **Where secrets live:** the key and secret are written to the OS credential store
   (macOS Keychain, Windows Credential Manager, Linux Secret Service) through `keyring`, read
@@ -332,7 +336,7 @@ it, confirm the desktop widget counts down and survives a relaunch, then unpin a
 - [ ] Settings → Display → Countdown accepts a duration from 1 second to 99:59:59, starts/pauses/resets it, switches between "Run for a duration" (only the h/m/s fields show) and "Run until a time" (only the end date/time shows, and Start counts down to exactly that moment), offers Resume after Pause, continues across relaunch, switches between `HH:MM:SS` and total seconds, can animate each tick with no effect, `animate__jello` or `animate__rubberBand` during the last N seconds (default 10, max 60), and can sound an OS alert tone when it reaches zero (system default or any tone in the OS sound library, still audible while the clocks are hidden) and repeat that tone every second over the last 0–15 seconds (0 = off).
 - [ ] Drag anywhere on the clock to move it; dragging an edge must not resize it. In analog mode the window stays square (Size slider) and the face scales to fill it; position/size survive quit + relaunch.
 - [ ] `Cmd+Shift+O` toggles click-through both ways; tray "Click-through" also restores input.
-- [ ] Tray: Show/Hide label flips (and hides/shows every clock and todo widget), Always on top checkmark toggles, opacity 100/80/60/40 applies, all five built-in skins load on every clock and can also be picked in Settings → Skin (tiles show the same face, hands at ten past ten), custom SVG loads into the focused clock or is rejected with a notice, time zone changes the displayed time, Launch at login adds/removes the login item.
+- [ ] Tray: Show/Hide label flips (and hides/shows every clock and todo widget), Always on top checkmark toggles, opacity 100/80/60/40 repaints every clock and todo widget that has no opacity of its own (live, no relaunch) and the greyed line under the choices names the ones that keep an opacity of their own, all five built-in skins load on every clock and can also be picked in Settings → Skin (tiles show the same face, hands at ten past ten), custom SVG loads into the focused clock or is rejected with a notice, time zone changes the displayed time, Launch at login adds/removes the login item.
 - [ ] "Quit Flock" at the bottom of the panel and the tray's "Quit Flock" both exit the app and keep the clock positions for the next launch.
 - [ ] Tray → Settings… opens the panel beside the clock; switching to Digital shows `HH:mm`, typing `hh:mm:ss A` or `yyyy-MM-dd HH:mm` updates the clock live, Countdown supports `HH:MM:SS` and total seconds, each of the six fonts renders in its own face, the Size slider (10–100 px) resizes the readout and the window hugs it, and Style → colour swatch + "Neon glow" + "Dark backdrop" repaint it (off = transparent, floating time).
 - [ ] Minimise or hide the clock: CPU drops to ~0% in Activity Monitor; restore and it resumes on the correct second.
@@ -471,8 +475,13 @@ it, confirm the desktop widget counts down and survives a relaunch, then unpin a
 - **Wayland:** always-on-top, click-through and global shortcuts depend on the compositor;
   X11 is the supported Linux target.
 - **Smooth mode is 30 fps**, not display refresh rate, to keep idle CPU low.
-- **No signing/notarization** is configured; macOS builds are unsigned and Windows installers
-  are unsigned, so OS warnings are expected.
+- **macOS builds are ad-hoc signed, not notarized.** The build step sets
+  `APPLE_SIGNING_IDENTITY=-`, so Tauri signs `Flock.app` while bundling, and the `.dmg` and
+  the updater archive both carry a valid bundle signature. A downloaded DMG therefore only
+  asks about an "unidentified developer" (Open Anyway works); before this, the unsigned
+  bundle made macOS report "Flock is damaged" and refuse to open it. There is no Developer
+  ID certificate, so nothing is notarized, and Windows installers are still unsigned, so OS
+  warnings are expected.
 - **React Compiler is not enabled.** `@vitejs/plugin-react` 6 would route it through Babel,
   which is extra build machinery for a tree that renders once per settings change.
 - **Not measured:** idle CPU/RAM figures. Measure with Activity Monitor / Task Manager /

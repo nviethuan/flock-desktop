@@ -93,7 +93,7 @@ function ClockScreen({ settings, clock }: { settings: Settings; clock: ClockSett
         smooth={settings.smooth}
         timeZone={clock.timeZone}
         paused={!visible}
-        opacity={settings.opacity}
+        opacity={clock.opacity || settings.opacity}
       />
       {notice ? (
         <p className="notice" role="status">

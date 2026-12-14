@@ -65,6 +65,11 @@ export interface TodoWidgetSettings {
   hidden: boolean;
   /** Size factor for the whole widget (0.6–2). */
   scale: number;
+  /**
+   * This widget's own opacity from `OPACITY_STEPS` in `lib/settings.ts`, so widgets can
+   * fade apart. Zero means "follow the app-wide opacity".
+   */
+  opacity: number;
   /** Opening animation for an automatically shown widget. */
   attention: TodoWidgetAttention;
   /** True until the user first hovers the widget that just opened. */
@@ -320,6 +325,14 @@ export async function setTodoWorkTime(workTime: TodoWorkTime): Promise<TodosSnap
 
 export async function styleTodoWidget(patch: TodoWidgetPatch): Promise<TodosSnapshot> {
   return run('todo_widget_style', { patch });
+}
+
+/** Sets one widget's opacity; `0` puts it back on the app-wide opacity. */
+export async function setTodoWidgetOpacity(
+  todoId: string,
+  opacity: number,
+): Promise<TodosSnapshot> {
+  return run('todo_widget_opacity', { todoId, opacity });
 }
 
 /** Stops the opening animation of one widget once the user has hovered it. */

@@ -32,6 +32,11 @@ export interface ClockSettings {
   label: string;
   /** Hidden from the desktop without being removed; the window is only hidden, not rebuilt. */
   hidden: boolean;
+  /**
+   * This clock's own opacity from `OPACITY_STEPS`, so widgets can fade apart.
+   * Zero means "follow `Settings.opacity`" (the tray's app-wide value).
+   */
+  opacity: number;
   x: number | null;
   y: number | null;
   /** Window size in logical pixels; analog keeps it square, digital hugs the readout. */
@@ -85,7 +90,7 @@ export interface ClockSettings {
 export interface Settings {
   /** At least one clock, at most `MAX_CLOCKS`. */
   clocks: ClockSettings[];
-  /** 0-100, applied to every clock. */
+  /** 0-100, applied to every clock that has no opacity of its own. */
   opacity: Opacity;
   alwaysOnTop: boolean;
   clickThrough: boolean;

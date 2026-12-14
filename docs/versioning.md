@@ -173,6 +173,6 @@ App chỉ nhận bản có version **lớn hơn** bản đang chạy (so sánh s
 
 - **Không tự tăng version khi build.** Build lại cùng một commit phải ra cùng một số version, nếu không mỗi lần `npm run build` sẽ tạo ra một "bản mới" giả và làm bẩn working tree giữa lúc build.
 - **MSI cần version số.** Bộ cài MSI dùng `major.minor.patch`; version có hậu tố tiền phát hành (`1.3.0-beta.1`) có thể bị bundler MSI từ chối. Nếu cần pre-release, build `.dmg`/`.deb`/`.AppImage` hoặc dùng `bundle > windows > wix > version` trong `tauri.conf.json`.
-- **macOS bundle version.** `tauri.conf.json` dùng chính version này làm `CFBundleVersion`; nếu cần build number riêng (cho TestFlight/App Store) thì đặt `bundle > macOS > bundleVersion`. Flock chưa ký/notarize nên hiện không cần.
+- **macOS bundle version.** `tauri.conf.json` dùng chính version này làm `CFBundleVersion`; nếu cần build number riêng (cho TestFlight/App Store) thì đặt `bundle > macOS > bundleVersion`. Flock mới chỉ ký ad-hoc trong CI (`APPLE_SIGNING_IDENTITY=-`), chưa notarize nên hiện không cần.
 - **Không sửa số version bằng tay** trong `package-lock.json` hay `Cargo.toml`; chạy script để cả bốn file luôn khớp nhau.
 - **Version cũ chưa migrate.** `settings.json`/`todos.json` không lưu version app, nên bản mới phải tự migrate dữ liệu cũ khi field thay đổi (xem `src-tauri/src/settings.rs`). Tài liệu này chỉ nói về số version của bản build.

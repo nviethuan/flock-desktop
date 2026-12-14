@@ -13,6 +13,7 @@ import {
   DIGITAL_SIZE_MAX,
   DIGITAL_SIZE_MIN,
   MAX_CLOCKS,
+  OPACITY_STEPS,
   addClock,
   clockById,
   removeClock,
@@ -617,10 +618,39 @@ function SettingsForm({ settings, clock, section, onSelect, onSectionChange }: S
                     Show this clock
                   </label>
                 </div>
+                <div className="settings__field">
+                  <span>Opacity</span>
+                  <div className="segmented segmented--opacity" role="group" aria-label="Opacity of this clock">
+                    <button
+                      type="button"
+                      aria-pressed={clock.opacity === 0}
+                      title={`Follow the app-wide opacity (${settings.opacity}%)`}
+                      onClick={() => void updateClockSettings(clock.id, { opacity: 0 })}
+                    >
+                      App
+                    </button>
+                    {OPACITY_STEPS.map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={clock.opacity === value}
+                        onClick={() => void updateClockSettings(clock.id, { opacity: value })}
+                      >
+                        {value}%
+                      </button>
+                    ))}
+                  </div>
+                  <span className="settings__note">
+                    {clock.opacity === 0
+                      ? `App follows the tray opacity, now ${settings.opacity}%.`
+                      : `Fixed at ${clock.opacity}%; the tray opacity (${settings.opacity}%) skips this clock.`}
+                  </span>
+                </div>
                 <p className="settings__hint">
                   A hidden clock keeps its look, its position and its countdown; it just stops
                   showing on the desktop, and this switch brings it back. The tray’s
-                  “Show clocks” also leaves hidden clocks hidden.
+                  “Show clocks” also leaves hidden clocks hidden. Opacity is this clock’s own,
+                  separate from the other clocks and the todo widgets.
                 </p>
               </section>
 

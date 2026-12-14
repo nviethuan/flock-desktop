@@ -42,7 +42,8 @@ pub const CLOCK_PREFIX: &str = "clock-";
 /// Every clock is a separate always-on-top window, so the list is capped by design.
 pub const MAX_CLOCKS: usize = 8;
 
-const OPACITY_STEPS: [u8; 4] = [100, 80, 60, 40];
+/// The opacities the tray and the panel offer, for clocks and todo widgets alike.
+pub const OPACITY_STEPS: [u8; 4] = [100, 80, 60, 40];
 const DEFAULT_SKIN: &str = "builtin:default";
 const DEFAULT_TIME_ZONE: &str = "system";
 const DEFAULT_FORMAT: &str = "HH:mm";
@@ -142,6 +143,9 @@ pub struct Clock {
     /// Hidden from the desktop without being removed: the window exists but is not shown,
     /// so its look, bounds and timer all survive and Show brings it straight back.
     pub hidden: bool,
+    /// This clock's own opacity (one of `OPACITY_STEPS`), so widgets can fade apart.
+    /// Zero means "follow the app-wide opacity" and is the default for every clock.
+    pub opacity: u8,
     /// Outer window position in physical pixels.
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -196,6 +200,7 @@ impl Default for Clock {
             id: String::new(),
             label: String::new(),
             hidden: false,
+            opacity: 0,
             x: None,
             y: None,
             width: None,
@@ -322,6 +327,8 @@ impl SettingsPatch {
 pub struct ClockPatch {
     pub label: Option<String>,
     pub hidden: Option<bool>,
+    /// One of `OPACITY_STEPS`, or zero to follow the app-wide opacity again.
+    pub opacity: Option<u8>,
     pub skin_path: Option<String>,
     pub time_zone: Option<String>,
     /// Analog only: the square window side, which is also the size of the face.
@@ -354,6 +361,9 @@ impl ClockPatch {
         }
         if let Some(value) = self.hidden {
             clock.hidden = value;
+        }
+        if let Some(value) = self.opacity {
+            clock.opacity = value;
         }
         if let Some(value) = self.skin_path {
             clock.skin_path = value;
@@ -537,6 +547,10 @@ fn normalize_clock(clock: &mut Clock) {
         .collect::<String>()
         .trim_end()
         .to_string();
+    // Zero is the "follow the app-wide opacity" marker, not an opacity of its own.
+    if clock.opacity != 0 && !OPACITY_STEPS.contains(&clock.opacity) {
+        clock.opacity = 0;
+    }
     if clock.skin_path.trim().is_empty() {
         clock.skin_path = DEFAULT_SKIN.to_string();
     }

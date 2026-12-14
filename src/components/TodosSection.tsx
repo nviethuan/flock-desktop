@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTodos } from '../hooks/useTodos';
+import { useSettings } from '../hooks/useSettings';
 import { DIGITAL_COLORS, digitalColorLabel } from '../lib/colors';
 import {
   createTodo,
@@ -15,6 +16,7 @@ import {
   setTodoCompleted,
   setTodoRepeat,
   setTodoWidgetHidden,
+  setTodoWidgetOpacity,
   setTodoWorkTime,
   workTimeProblem,
   styleTodoWidget,
@@ -23,6 +25,15 @@ import {
   WEEKDAYS,
   wouldChainInCycle,
 } from '../lib/todos';
+import { OPACITY_STEPS } from '../lib/settings';
+import type { Settings } from '../lib/settings';
+
+/** What "App" means for a widget, in the same words as the tray's note. */
+function appOpacityNote(settings: Settings | null): string {
+  return settings
+    ? `App follows the tray opacity, now ${settings.opacity}%.`
+    : 'App follows the tray opacity.';
+}
 import type {
   Todo,
   TodoInput,
@@ -426,6 +437,8 @@ function TodoForm({ initial, todos, submitLabel, busy, onSubmit, onCancel }: Tod
  */
 export default function TodosSection({ heading = true }: { heading?: boolean }) {
   const snapshot = useTodos();
+  // The app-wide opacity the widgets picker calls "App" lives in the clock settings.
+  const settings = useSettings();
   const { config, todos } = snapshot;
 
   const [error, setError] = useState<string | null>(null);
@@ -975,6 +988,26 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
                       {widget.auto ? ' · automatic' : ''}
                       {widget.hidden ? ' · hidden' : ''}
                     </span>
+                    {/* One opacity per widget, so the cards can fade apart. */}
+                    <select
+                      className="settings__input settings__select todos__widgetOpacity"
+                      value={widget.opacity}
+                      aria-label={`Opacity of the ${todo ? todo.title : 'todo'} widget`}
+                      title={`Opacity of the ${todo ? todo.title : 'todo'} widget`}
+                      disabled={busy}
+                      onChange={(event) =>
+                        void mutate(() =>
+                          setTodoWidgetOpacity(widget.todoId, Number(event.target.value)),
+                        )
+                      }
+                    >
+                      <option value={0}>App</option>
+                      {OPACITY_STEPS.map((value) => (
+                        <option key={value} value={value}>
+                          {value}%
+                        </option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       onClick={() =>
@@ -1001,6 +1034,9 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
               })}
             </ul>
           ) : null}
+          {config.widgets.length > 0 ? (
+            <span className="settings__note">{appOpacityNote(settings)}</span>
+          ) : null}
           <div className="swatches" role="group" aria-label="Widget colour">
             {DIGITAL_COLORS.map((color) => (
               <button
@@ -1018,7 +1054,9 @@ export default function TodosSection({ heading = true }: { heading?: boolean }) 
           <p className="settings__hint">
             {digitalColorLabel(widgetStyle.color)}. These choices style every countdown widget
             and are saved as the default for widgets that open later. Every widget counts down to
-            its todo's deadline and shows a progress bar for its duration. A todo with a start
+            its todo's deadline and shows a progress bar for its duration. Each row's opacity
+            picker fades one widget on its own: App follows the tray's app-wide value, and any
+            other choice keeps that widget there while the rest follow the app. A todo with a start
             time opens its own widget when that time arrives; a todo without one waits for Pin
             widget. Pick repeat days to make it come back on each of them, like an alarm.
             Overlapping todos each get a widget, with no count limit. A widget that opens at its

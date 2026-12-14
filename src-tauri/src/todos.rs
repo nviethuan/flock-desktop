@@ -35,7 +35,7 @@ use tauri::{
 use tauri_plugin_store::StoreExt;
 
 use crate::settings::SettingsState;
-use crate::win;
+use crate::{tray, win};
 
 /// Connection config plus the pinned widget. Separate from `settings.json` on purpose.
 pub const CONFIG_FILE: &str = "todos.json";
@@ -270,6 +270,9 @@ pub struct TodoWidgetSettings {
     pub hidden: bool,
     /// Size factor for the whole widget, `WIDGET_SCALE_MIN..=WIDGET_SCALE_MAX`.
     pub scale: f64,
+    /// This widget's own opacity (one of `settings::OPACITY_STEPS`), so widgets can fade
+    /// apart. Zero means "follow the app-wide opacity" and is the default.
+    pub opacity: u8,
     /// Opening animation: `rubberBand`, `jello` or `none`.
     pub attention: String,
     /// True from an automatic opening until the user first hovers the widget.
@@ -291,6 +294,7 @@ impl Default for TodoWidgetSettings {
             auto: false,
             hidden: false,
             scale: DEFAULT_WIDGET_SCALE,
+            opacity: 0,
             attention: DEFAULT_WIDGET_ATTENTION.to_string(),
             attention_pending: false,
             x: None,
@@ -629,6 +633,9 @@ pub fn load(app: &AppHandle) -> TodoConfig {
     let Some(value) = store.get(CONFIG_KEY) else {
         return fresh_config();
     };
+    // Read the raw JSON before it is consumed: only the entries that carry an `opacity` field
+    // have a per-widget choice, and the rest must keep the 100% they were saved with.
+    let saved_opacity = stored_opacity_fields(&value);
     let mut config: TodoConfig = match serde_json::from_value(value) {
         Ok(config) => config,
         Err(error) => {
@@ -637,15 +644,75 @@ pub fn load(app: &AppHandle) -> TodoConfig {
         }
     };
     normalize(&mut config);
+    let mut save = false;
     if !config.card_origins {
         let moved = migrate_card_origins(app, &mut config);
         if moved > 0 {
             eprintln!("flock: moved {moved} saved widget spots to the card's corner");
         }
         // Save the shifted spots and the marker together: a second pass would move them again.
+        save = true;
+    }
+    let kept = adopt_saved_opacity(&mut config, &saved_opacity);
+    if kept > 0 {
+        eprintln!("flock: kept {kept} saved todo widgets at 100% opacity");
+        save = true;
+    }
+    if save {
         persist(app, &config);
     }
     config
+}
+
+/// Which stored widget entries carry an `opacity` field, keyed by todo id, plus whether the
+/// saved default widget does. Entries written before the per-widget opacity lack it.
+fn stored_opacity_fields(value: &Value) -> (Vec<(String, bool)>, bool) {
+    let widgets = value
+        .get("widgets")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .map(|entry| {
+                    (
+                        entry
+                            .get("todoId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        entry.get("opacity").is_some(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let last = value
+        .get("lastWidget")
+        .is_some_and(|entry| entry.get("opacity").is_some());
+    (widgets, last)
+}
+
+/// Gives a widget saved before the per-widget opacity its 100%, which is what it showed, so
+/// it does not fade the first time the app-wide opacity is below 100. Widgets created from
+/// now on start on "App" and are never touched here. Returns how many widgets changed.
+fn adopt_saved_opacity(config: &mut TodoConfig, saved: &(Vec<(String, bool)>, bool)) -> usize {
+    let mut changed = 0;
+    for widget in &mut config.widgets {
+        let has_choice = saved
+            .0
+            .iter()
+            .any(|(id, has_opacity)| *has_opacity && id == &widget.todo_id);
+        if !has_choice && widget.opacity == 0 {
+            widget.opacity = 100;
+            changed += 1;
+        }
+    }
+    if let Some(last) = &mut config.last_widget {
+        if !saved.1 && last.opacity == 0 {
+            last.opacity = 100;
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// The pixel ratio of the screen a saved spot is on, falling back to the primary screen for a
@@ -801,6 +868,10 @@ fn normalize_widget(widget: &mut TodoWidgetSettings) {
         widget.scale = DEFAULT_WIDGET_SCALE;
     }
     widget.scale = widget.scale.clamp(WIDGET_SCALE_MIN, WIDGET_SCALE_MAX);
+    // Zero is the "follow the app-wide opacity" marker, not an opacity of its own.
+    if widget.opacity != 0 && !crate::settings::OPACITY_STEPS.contains(&widget.opacity) {
+        widget.opacity = 0;
+    }
 }
 
 fn is_hex_color(value: &str) -> bool {
@@ -849,6 +920,8 @@ pub fn persist(app: &AppHandle, config: &TodoConfig) {
 
 fn broadcast(app: &AppHandle) {
     let snapshot = app.state::<TodosState>().snapshot();
+    // The tray's opacity note names the widgets with an opacity of their own.
+    tray::refresh(app);
     let _ = app.emit(TODOS_CHANGED, snapshot);
 }
 
@@ -1578,6 +1651,8 @@ fn reconcile_widget(app: &AppHandle) {
                     style.auto = true;
                     // Reusing the last look never reuses the hidden switch: this is an arrival.
                     style.hidden = false;
+                    // Nor an opacity of its own: a new widget follows the app-wide one.
+                    style.opacity = 0;
                     style
                 })
                 .unwrap_or_else(|| TodoWidgetSettings {
@@ -1997,6 +2072,9 @@ pub fn todo_widget_pin(app: AppHandle, todo_id: String) -> Result<TodosSnapshot,
             widget.todo_id = todo_id.clone();
             widget.auto = false;
             widget.hidden = false;
+            // A new widget inherits the shared look, but never another widget's opacity:
+            // it starts on the app-wide value and the user can fade it apart later.
+            widget.opacity = 0;
             // A pin that opens when its start time arrives gets the same arrival animation.
             widget.attention_pending = !started && widget.attention != "none";
             cascade_widget(&mut widget, taken);
@@ -2151,6 +2229,47 @@ pub fn todo_widget_hidden(
         }
     }
 
+    broadcast(&app);
+    Ok(state.snapshot())
+}
+
+/// Sets the opacity of one widget. `0` puts it back on the app-wide opacity; any other
+/// value has to be one of the steps the tray offers.
+#[tauri::command]
+pub fn todo_widget_opacity(
+    app: AppHandle,
+    todo_id: String,
+    opacity: u8,
+) -> Result<TodosSnapshot, TodoError> {
+    if !valid_todo_id(&todo_id) {
+        return Err(TodoError::validation("That todo id is not valid."));
+    }
+    if opacity != 0 && !crate::settings::OPACITY_STEPS.contains(&opacity) {
+        return Err(TodoError::validation(
+            "Opacity has to be one of 100, 80, 60 or 40 percent, or 0 for the app setting.",
+        ));
+    }
+    let state = app.state::<TodosState>();
+    if !state
+        .config()
+        .widgets
+        .iter()
+        .any(|widget| widget.todo_id == todo_id)
+    {
+        return Err(TodoError::not_found(
+            "That todo widget is not on the desktop.",
+        ));
+    }
+    state.edit_config(|config| {
+        if let Some(widget) = config
+            .widgets
+            .iter_mut()
+            .find(|widget| widget.todo_id == todo_id)
+        {
+            widget.opacity = opacity;
+        }
+    });
+    persist(&app, &state.config());
     broadcast(&app);
     Ok(state.snapshot())
 }

@@ -36,6 +36,8 @@ pub struct TrayMenu {
     autostart: CheckMenuItem<Wry>,
     hide_dock: CheckMenuItem<Wry>,
     opacity: Vec<(u8, CheckMenuItem<Wry>)>,
+    /// Names the widgets that keep an opacity of their own, so a change here looks applied.
+    opacity_note: MenuItem<Wry>,
     skins: Vec<(String, CheckMenuItem<Wry>)>,
     custom_skin: CheckMenuItem<Wry>,
     zones: Vec<(String, CheckMenuItem<Wry>)>,
@@ -44,6 +46,64 @@ pub struct TrayMenu {
     /// The one update action, relabelled as the updater changes state.
     update_check: MenuItem<Wry>,
     update_modes: Vec<(UpdateMode, CheckMenuItem<Wry>)>,
+}
+
+/// The greyed line under the opacity choices: which widgets keep an opacity of their own.
+/// Naming them is the only way a change here can look applied while a widget does not move.
+fn opacity_note_text(app: &AppHandle, settings: &Settings) -> String {
+    const MAX_ENTRIES: usize = 3;
+    let mut names: Vec<String> = Vec::new();
+
+    for (index, clock) in settings.clocks.iter().enumerate() {
+        if clock.opacity == 0 {
+            continue;
+        }
+        let name = if clock.label.trim().is_empty() {
+            format!("Clock {}", index + 1)
+        } else {
+            clock.label.trim().to_string()
+        };
+        names.push(format!("{} {}%", shorten(&name), clock.opacity));
+    }
+
+    // Todos may not be managed yet when the tray is built, and may have no titles cached.
+    if let Some(todos) = app.try_state::<crate::todos::TodosState>() {
+        let snapshot = todos.snapshot();
+        for widget in &snapshot.config.widgets {
+            if widget.opacity == 0 {
+                continue;
+            }
+            let title = snapshot
+                .todos
+                .iter()
+                .find(|todo| todo.id == widget.todo_id)
+                .map(|todo| todo.title.trim().to_string())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| "Todo widget".to_string());
+            names.push(format!("{} {}%", shorten(&title), widget.opacity));
+        }
+    }
+
+    if names.is_empty() {
+        return "Every widget follows this opacity".to_string();
+    }
+    let extra = names.len().saturating_sub(MAX_ENTRIES);
+    names.truncate(MAX_ENTRIES);
+    let mut text = format!("Own opacity: {}", names.join(", "));
+    if extra > 0 {
+        text.push_str(&format!(" +{extra} more"));
+    }
+    text
+}
+
+/// A name short enough for one menu line.
+fn shorten(name: &str) -> String {
+    const MAX: usize = 18;
+    if name.chars().count() <= MAX {
+        return name.to_string();
+    }
+    let kept: String = name.chars().take(MAX - 1).collect();
+    format!("{kept}…")
 }
 
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
@@ -105,6 +165,16 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         )?;
         opacity_items.push((value, item));
     }
+    // A clock or todo widget with its own opacity ignores the choice above, and that reads as
+    // a broken switch unless the menu says which ones they are.
+    let opacity_note = MenuItem::with_id(
+        app,
+        "opacity:own",
+        opacity_note_text(app, &settings),
+        false,
+        None::<&str>,
+    )?;
+    let opacity_note_separator = PredefinedMenuItem::separator(app)?;
 
     let mut skin_items = Vec::with_capacity(BUILTIN_SKINS.len());
     for (key, label) in BUILTIN_SKINS {
@@ -200,15 +270,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         update_mode_items.push((mode, item));
     }
 
-    let opacity_submenu = Submenu::with_items(
-        app,
-        "Opacity",
-        true,
-        &opacity_items
-            .iter()
-            .map(|(_, item)| item as &dyn IsMenuItem<Wry>)
-            .collect::<Vec<_>>(),
-    )?;
+    let mut opacity_refs: Vec<&dyn IsMenuItem<Wry>> = opacity_items
+        .iter()
+        .map(|(_, item)| item as &dyn IsMenuItem<Wry>)
+        .collect();
+    opacity_refs.push(&opacity_note_separator);
+    opacity_refs.push(&opacity_note);
+    let opacity_submenu = Submenu::with_items(app, "Opacity", true, &opacity_refs)?;
 
     let mut skin_refs: Vec<&dyn IsMenuItem<Wry>> = skin_items
         .iter()
@@ -316,6 +384,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         autostart,
         hide_dock,
         opacity: opacity_items,
+        opacity_note,
         skins: skin_items,
         custom_skin,
         zones: zone_items,
@@ -357,6 +426,7 @@ pub fn refresh(app: &AppHandle) {
     for (value, item) in &menu.opacity {
         let _ = item.set_checked(settings.opacity == *value);
     }
+    let _ = menu.opacity_note.set_text(opacity_note_text(app, &settings));
     for (key, item) in &menu.skins {
         let _ = item.set_checked(
             settings

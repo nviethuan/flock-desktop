@@ -7,9 +7,11 @@ import type {
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useTodos } from '../hooks/useTodos';
+import { useSettings } from '../hooks/useSettings';
 import { digitalTextStyle, resolveDigitalColor } from '../lib/colors';
 import { beginWindowDrag } from '../lib/drag';
 import { fontStack } from '../lib/fonts';
+import { settingsReady } from '../lib/settings';
 import {
   acknowledgeTodoWidgetAttention,
   formatRemaining,
@@ -59,6 +61,8 @@ const todoId = (() => {
  */
 export default function TodoWidget() {
   const snapshot = useTodos();
+  // A widget with no opacity of its own follows the tray's app-wide value, like a clock.
+  const settings = useSettings();
   const [now, setNow] = useState(() => Date.now());
   const widget = snapshot.config.widgets.find((entry) => entry.todoId === todoId) ?? null;
 
@@ -68,6 +72,14 @@ export default function TodoWidget() {
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const [windowFocused, setWindowFocused] = useState(false);
+
+  // The tray's app-wide opacity arrives with the settings snapshot, so this window has to
+  // join that stream; a failed read only leaves the widget at its default opacity.
+  useEffect(() => {
+    void settingsReady().catch(() => {
+      /* the widget keeps the default opacity if settings cannot be read */
+    });
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setControlsVisible(false), 3000);
@@ -169,7 +181,12 @@ export default function TodoWidget() {
       ? ` todo-widget--attention animate__animated animate__${widget.attention}`
       : '';
 
-  const cardStyle = { '--todo-accent': accent, zoom: widget.scale } as CSSProperties;
+  const opacity = widget.opacity || settings?.opacity || 100;
+  const cardStyle = {
+    '--todo-accent': accent,
+    zoom: widget.scale,
+    opacity: opacity / 100,
+  } as CSSProperties;
 
 
   if (!todo) {
